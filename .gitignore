@@ -9,6 +9,7 @@ clis.json
 assets.json
 assets.index.json
 assets.snapshots/
+assets.cleanup-log.json
 .cli-backups/
 logs/
 uploads/

@@ -61,7 +61,9 @@
 - 来源证据链：每条资产显示发现来源、判定依据、置信度（高/中/低/未知）与脱敏后的证据；AI 相关区分「是/未知/否」，标签基于推断不等于事实
 - 快照与差异对比：可保存最多 20 份快照，对比任意两份快照或「快照 → 当前清单」，按资产路径识别新增 / 消失 / 变大 / 变小 / 属性变化，展示字段级变更明细；大小变化小于 1KB 视为噪声
 - 导出：可把当前筛选结果或全部清单导出为 CSV / JSON；证据链已脱敏，导出全程在本机浏览器完成，不联网
-- 可回收建议：每条资产标注「可回收 / 谨慎回收 / 不建议回收 / 待确认」及原因，汇总可回收大小；「可回收」快捷视图只看有回收空间的项。**当前版本只给建议，不删除任何文件**，实际清理留待 P2
+- 可回收建议：每条资产标注「可回收 / 谨慎回收 / 不建议回收 / 待确认」及原因，汇总可回收大小；「可回收」快捷视图只看有回收空间的项
+- 清理与撤销（P2）：仅「可回收 / 谨慎回收」项显示清理按钮；二次确认、每批最多 10 项，**只移入系统废纸篓，绝不直接删除**；运行中、被多项目依赖、aihub 已登记、系统目录与 aihub 自身目录自动拦截；清理后自动重扫
+- 清理记录：顶栏「清理记录」查看本机审计日志（时间/路径/大小/结果），可逐条「撤销」从废纸篓还原；日志最多保留 500 条，仅存本机
 - 默认只扫 `~/code`、`~/Projects`、`~/workspace`；个人目录需在配置里显式填写，扫描过程不修改任何文件
 
 ## 快速开始
@@ -97,6 +99,7 @@ cp models.example.json models.json       # 可选：预置模型账号（密钥�
 | `assets.json` | 资产页的扫描根目录、排除规则、忽略/标签/备注 | 否（含本机路径） |
 | `assets.index.json` | 最近一次资产扫描结果缓存 | 否（自动生成） |
 | `assets.snapshots/` | 资产快照（最多 20 份），用于差异对比 | 否（自动生成） |
+| `assets.cleanup-log.json` | 清理审计日志（最多 500 条），含路径，供撤销 | 否（含本机路径） |
 | `logs/`、`uploads/` | 项目日志、对话上传的图片 | 否 |
 
 `.gitignore` 已默认排除以上全部内容。
@@ -156,6 +159,6 @@ curl -H 'X-AIHub: 1' -H 'Content-Type: application/json' \
 python3 aihub.py   # requires Python 3.9+ on macOS, no pip install
 ```
 
-Data files (`projects.json`, `models.json`, `envs.json`, `ai_tools.json`, `assets.json`, `assets.index.json`, `assets.snapshots/`, `logs/`, `uploads/`) are local-only and git-ignored. See [*.example.json](models.example.json) for their shape.
+Data files (`projects.json`, `models.json`, `envs.json`, `ai_tools.json`, `assets.json`, `assets.index.json`, `assets.snapshots/`, `assets.cleanup-log.json`, `logs/`, `uploads/`) are local-only and git-ignored. See [*.example.json](models.example.json) for their shape.
 
 macOS is the only supported platform today; Linux and Windows support, an MCP mode, and a CLI are on the roadmap. MIT licensed.

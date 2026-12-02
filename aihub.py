@@ -56,6 +56,7 @@ UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 ASSETS_FILE = os.path.join(BASE_DIR, "assets.json")
 ASSETS_INDEX_FILE = os.path.join(BASE_DIR, "assets.index.json")
 ASSETS_SNAPSHOT_DIR = os.path.join(BASE_DIR, "assets.snapshots")
+ASSETS_CLEANUP_LOG_FILE = os.path.join(BASE_DIR, "assets.cleanup-log.json")
 # 默认只扫开发目录；~/Documents、~/Desktop、~/Downloads 等个人目录需用户在扫描弹窗里显式填写
 DEFAULT_SCAN_ROOTS = ["~/code", "~/Projects", "~/workspace"]
 
@@ -5700,6 +5701,10 @@ def _asset_record(path, name, category, source, cfg, evidence="", ai=None,
         "real_path": real,
         "size": st["size"],
         "total_size": st["size"],
+        "exclusive_size": st["size"],
+        "shared_size": 0,
+        "shared_with": 0,
+        "parents": [],
         "file_count": st["files"],
         "created_ts": st["created"],
         "modified_ts": st["modified"],
@@ -5790,15 +5795,21 @@ def collect_assets(cfg=None):
         if path and path not in project_paths:
             project_paths.append(path)
 
-    # 3. 项目内依赖产物
+    # 3. 项目内依赖产物（同一目录被多项目引用时只收录一次，并标记共享）
+    dep_parents = {}
     for project_path in project_paths:
         for sub in ("node_modules", ".venv", "venv", "target", "build", "dist", ".gradle"):
             dep = os.path.join(project_path, sub)
             if not os.path.isdir(dep):
                 continue
+            dep_real = os.path.realpath(dep)
+            parent_real = os.path.realpath(project_path)
+            dep_parents.setdefault(dep_real, [])
+            if parent_real not in dep_parents[dep_real]:
+                dep_parents[dep_real].append(parent_real)
             add(_asset_record(dep, os.path.basename(project_path) + " / " + sub,
                               "dependency", "项目依赖", cfg, evidence="项目内依赖目录",
-                              parent=os.path.realpath(project_path), risk="medium"))
+                              parent=parent_real, risk="medium"))
 
     # 4. aihub 已识别工具
     try:
@@ -5948,21 +5959,35 @@ def collect_assets(cfg=None):
                               evidence="监听端口 %d" % port, status="running",
                               ai=source != "aihub", virtual=True, risk="high"))
 
+    for rec in assets:
+        if rec.get("category") != "dependency":
+            continue
+        parents = dep_parents.get(rec.get("id") or "", [])
+        if len(parents) > 1:
+            rec["parents"] = parents
+            rec["parent"] = parents[0]
+            rec["shared_with"] = len(parents)
+            rec["shared_size"] = int(rec.get("size") or 0)
+            rec["exclusive_size"] = int(rec.get("size") or 0)
+            rec["evidence"] = (rec.get("evidence") or "") + "；被 %d 个项目引用" % len(parents)
+
     return assets
 
 
 def assets_summary(items):
     visible = [ensure_reclaim(dict(i)) for i in (items or [])
                if isinstance(i, dict) and not i.get("ignored")]
-    total = sum(int(i.get("size") or 0) for i in visible)
+    total = sum(int(i.get("exclusive_size") or i.get("size") or 0) for i in visible)
+    file_count = sum(int(i.get("file_count") or 0) for i in visible)
+    shared_size = sum(int(i.get("shared_size") or 0) for i in visible)
     by_category = {}
     by_source = {}
     for it in visible:
         cat = it.get("category") or "other"
         src = it.get("source") or "未知"
-        by_category[cat] = by_category.get(cat, 0) + int(it.get("size") or 0)
-        by_source[src] = by_source.get(src, 0) + int(it.get("size") or 0)
-    top = sorted(visible, key=lambda x: int(x.get("size") or 0), reverse=True)[:10]
+        by_category[cat] = by_category.get(cat, 0) + int(it.get("exclusive_size") or it.get("size") or 0)
+        by_source[src] = by_source.get(src, 0) + int(it.get("exclusive_size") or it.get("size") or 0)
+    top = sorted(visible, key=lambda x: int(x.get("exclusive_size") or x.get("size") or 0), reverse=True)[:10]
     now = time.time()
     recent = sum(1 for i in visible if i.get("created_ts") and
                  now - float(i["created_ts"]) <= 7 * 86400)
@@ -5972,10 +5997,13 @@ def assets_summary(items):
     return {
         "count": len(visible),
         "total_size": total,
+        "file_count": file_count,
+        "shared_size": shared_size,
         "by_category": by_category,
         "by_source": by_source,
         "top": [{"id": i.get("id"), "name": i.get("name"), "category": i.get("category"),
-                 "size": i.get("size"), "path": i.get("path")} for i in top],
+                 "size": i.get("exclusive_size") or i.get("size"),
+                 "path": i.get("path")} for i in top],
         "recent_count": recent,
         "ai_count": sum(1 for i in visible if i.get("ai_related")),
         "in_aihub_count": sum(1 for i in visible if i.get("in_aihub")),
@@ -6135,6 +6163,190 @@ def handle_assets_note(payload):
     save_assets_config(cfg)
     _assets_update_index(asset_id, "note", note)
     return {"ok": True, "note": note}
+
+
+# ---- P2 / FR-15：清理建议落地为动作（废纸篓 + 审计 + 撤销）----
+
+CLEANUP_MAX_BATCH = 10       # 单批最多 10 项，避免一次性大范围操作
+CLEANUP_ALLOW_LEVELS = ("safe", "caution")
+# 系统关键目录与 aihub 自身数据永不清理；这些路径前缀命中即拒绝
+CLEANUP_FORBIDDEN_PREFIXES = (
+    "/", "/System", "/Library", "/usr", "/bin", "/sbin", "/etc", "/var", "/opt/homebrew",
+    os.path.join(HOME, ".Trash"),
+    BASE_DIR,
+)
+
+
+def _load_cleanup_log():
+    data = load_json_file(ASSETS_CLEANUP_LOG_FILE, {})
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return {"version": 1, "entries": []}
+    return data
+
+
+def _save_cleanup_log(data):
+    entries = data.get("entries") or []
+    data["entries"] = entries[-500:]
+    write_json_file(ASSETS_CLEANUP_LOG_FILE, data)
+
+
+def _cleanup_forbidden(path):
+    """路径落在系统关键点或 aihub 自身目录时拒绝清理。"""
+    p = os.path.realpath(normalize_path(path))
+    if not p:
+        return True, "路径为空"
+    if p == HOME or p == "/":
+        return True, "禁止清理用户主目录或根目录"
+    for prefix in CLEANUP_FORBIDDEN_PREFIXES:
+        pref = os.path.realpath(prefix)
+        if p == pref or p.startswith(pref + os.sep):
+            return True, "禁止清理系统或 aihub 自身目录：%s" % prefix
+    return False, ""
+
+
+def _cleanup_asset_check(rec):
+    """清理前的安全关卡：等级、运行状态、被依赖、用户标记、路径白名单。"""
+    if not isinstance(rec, dict):
+        return False, "资产不存在"
+    level = rec.get("reclaim_level")
+    if level not in CLEANUP_ALLOW_LEVELS:
+        return False, "该资产不建议回收（%s），不能清理" % (rec.get("reclaim_label") or "不建议回收")
+    if rec.get("status") == "running":
+        return False, "资产正在运行，禁止清理"
+    if (int(rec.get("shared_with") or 0) > 1) or rec.get("parents"):
+        return False, "该目录被多个项目引用，禁止清理"
+    if rec.get("in_aihub") and rec.get("category") != "dependency":
+        return False, "aihub 已登记的资产，禁止清理"
+    if rec.get("ignored"):
+        return False, "已标记忽略的资产不参与清理"
+    path = rec.get("real_path") or rec.get("path") or ""
+    if not os.path.exists(path):
+        return False, "路径已不存在，无需清理"
+    blocked, reason = _cleanup_forbidden(path)
+    if blocked:
+        return False, reason
+    return True, ""
+
+
+def _trash(path):
+    """macOS：把路径移入废纸篓，不直接删除。返回 (ok, message)。"""
+    if not sys.platform.startswith("darwin"):
+        return False, "当前系统不支持废纸篓清理（仅 macOS）"
+    script = ('tell application "Finder" to delete POSIX file "%s"' %
+              str(path).replace("\\", "\\\\").replace('"', '\\"'))
+    try:
+        code, out, err = run_cmd(["osascript", "-e", script], timeout=30)
+        if code != 0:
+            return False, (err or out or "移入废纸篓失败").strip()[:300]
+        return True, "已移入废纸篓"
+    except Exception as exc:
+        return False, "移入废纸篓失败：%s" % str(exc)[:200]
+
+
+def _untrash(path):
+    """从废纸篓按原文件名还原到原路径；重名时Finder会加后缀，做有限匹配。"""
+    if not sys.platform.startswith("darwin"):
+        return False, "当前系统不支持废纸篓还原（仅 macOS）"
+    trash_dir = os.path.join(HOME, ".Trash")
+    base = os.path.basename(os.path.normpath(path))
+    if not os.path.isdir(trash_dir):
+        return False, "找不到废纸篓"
+    candidates = []
+    for name in os.listdir(trash_dir):
+        if name == base or re.match(r"^%s( \d+)?$" % re.escape(base), name):
+            candidates.append(os.path.join(trash_dir, name))
+    if not candidates:
+        return False, "废纸篓中找不到可还原的项目：%s" % base
+    candidates.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
+    target = candidates[0]
+    if os.path.exists(path):
+        return False, "原路径已存在同名项目，不能自动还原"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.move(target, path)
+        return True, "已从废纸篓还原"
+    except Exception as exc:
+        return False, "还原失败：%s" % str(exc)[:200]
+
+
+def assets_cleanup_log_payload():
+    data = _load_cleanup_log()
+    entries = data.get("entries") or []
+    return {"ok": True, "entries": list(reversed(entries)), "count": len(entries),
+            "max_batch": CLEANUP_MAX_BATCH}
+
+
+def handle_assets_cleanup(payload):
+    ids = payload.get("ids") or []
+    if isinstance(ids, str):
+        ids = [ids]
+    ids = [str(x) for x in ids if str(x).strip()]
+    if not ids:
+        return {"ok": False, "message": "请先选择要清理的资产"}
+    if len(ids) > CLEANUP_MAX_BATCH:
+        return {"ok": False, "message": "每批最多清理 %d 项，请分批操作" % CLEANUP_MAX_BATCH}
+    idx = _load_assets_index()
+    by_id = {i.get("id"): i for i in idx["items"] if isinstance(i, dict)}
+    cfg = load_assets_config()
+    log = _load_cleanup_log()
+    results, changed = [], False
+    for asset_id in ids:
+        rec = _apply_user_meta(by_id.get(asset_id) or {}, cfg)
+        ok, reason = _cleanup_asset_check(rec)
+        if not ok:
+            results.append({"id": asset_id, "name": rec.get("name") or asset_id,
+                            "ok": False, "message": reason})
+            log["entries"].append({
+                "id": "c-" + uuid.uuid4().hex[:8], "time": time.time(),
+                "action": "cleanup", "asset_id": asset_id,
+                "name": rec.get("name") or asset_id, "path": rec.get("path") or "",
+                "size": int(rec.get("size") or 0),
+                "level": rec.get("reclaim_level") or "", "ok": False, "message": reason,
+                "undone": False,
+            })
+            continue
+        path = rec.get("real_path") or rec.get("path")
+        moved, msg = _trash(path)
+        log["entries"].append({
+            "id": "c-" + uuid.uuid4().hex[:8], "time": time.time(),
+            "action": "cleanup", "asset_id": asset_id, "name": rec.get("name") or asset_id,
+            "path": path, "size": int(rec.get("size") or 0),
+            "level": rec.get("reclaim_level") or "", "ok": moved, "message": msg,
+            "undone": False,
+        })
+        results.append({"id": asset_id, "name": rec.get("name") or asset_id,
+                        "ok": moved, "message": msg})
+        if moved:
+            changed = True
+    _save_cleanup_log(log)
+    if changed:
+        handle_assets_scan({})
+    success = sum(1 for r in results if r["ok"])
+    return {"ok": success > 0, "results": results, "success": success,
+            "message": "已清理 %d 项，跳过 %d 项" % (success, len(results) - success)}
+
+
+def handle_assets_undo(payload):
+    entry_id = str(payload.get("id") or "")
+    if not entry_id:
+        return {"ok": False, "message": "缺少审计记录 ID"}
+    log = _load_cleanup_log()
+    entry = next((e for e in log["entries"]
+                  if e.get("id") == entry_id and e.get("action") == "cleanup"
+                  and e.get("ok") and not e.get("undone")), None)
+    if not entry:
+        return {"ok": False, "message": "记录不存在或已撤销"}
+    path = str(entry.get("path") or "")
+    blocked, reason = _cleanup_forbidden(path)
+    if blocked:
+        return {"ok": False, "message": reason}
+    ok, msg = _untrash(path)
+    if ok:
+        entry["undone"] = True
+        entry["undo_time"] = time.time()
+        _save_cleanup_log(log)
+        handle_assets_scan({})
+    return {"ok": ok, "message": msg}
 
 
 def handle_assets_snapshot(payload):
@@ -6442,6 +6654,8 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             self._json(assets_diff_payload((q.get("base") or [""])[0],
                                            (q.get("target") or [""])[0]))
+        elif path == "/api/assets/cleanup-log":
+            self._json(assets_cleanup_log_payload())
         elif path == "/api/status":
             self._json(collect_status())
         elif path == "/api/ai/tools":
@@ -6538,6 +6752,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(handle_assets_snapshot(payload))
         elif self.path == "/api/assets/snapshot/delete":
             self._json(handle_assets_snapshot_delete(payload))
+        elif self.path == "/api/assets/cleanup":
+            self._json(handle_assets_cleanup(payload))
+        elif self.path == "/api/assets/undo":
+            self._json(handle_assets_undo(payload))
         elif self.path == "/api/projects/import":
             self._json(handle_project_import(payload))
         elif self.path == "/api/github/inspect":
@@ -6894,6 +7112,7 @@ PROJECTS_PAGE = r"""<!DOCTYPE html>
     box-shadow:inset 0 1px 0 rgba(255,255,255,.7);
     transition:border-color 180ms var(--ease), box-shadow 180ms var(--ease);
   }
+  .card.focused{ border-color:var(--brand); box-shadow:0 0 0 2px var(--brand-soft); }
   @media (prefers-color-scheme: dark){
     .card{ box-shadow:inset 0 1px 0 rgba(255,255,255,.045); }
   }
@@ -7503,6 +7722,8 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&":"&amp
 
 let projects = [], listeners = [], scanResults = [], pending = {};
 let logId = null, logTimer = null, toastTimer = null, activeGroup = null;
+const highlightId = new URLSearchParams(location.search).get("id") || "";
+let didFocusProject = false;
 
 async function api(url, body){
   const opt = body === undefined ? {} : {
@@ -7593,6 +7814,10 @@ function render(){
     '<div class="group-grid">' + sec.items.map(card).join("") + "</div>"
   ).join("");
   bindCards();
+  if (!didFocusProject && highlightId){
+    const focusEl = $("#grid .card.focused");
+    if (focusEl){ didFocusProject = true; focusEl.scrollIntoView({ block:"center" }); }
+  }
   renderPorts();
 }
 
@@ -7698,7 +7923,8 @@ function card(p){
       (pending[p.id] ? " disabled" : "") + ">" + (pending[p.id] ? "启动中…" : "启动") + "</button>";
   }
 
-  return '<article class="card ' + (p.running ? "live" : "") + '">' +
+  return '<article class="card ' + (p.running ? "live" : "") +
+    (highlightId && p.id === highlightId ? " focused" : "") + '">' +
     '<div class="card-top">' +
       '<span class="dot ' + (p.running ? "on" : "") + '"></span>' +
       '<div class="names">' +
@@ -10729,6 +10955,13 @@ ASSETS_PAGE = r"""<!DOCTYPE html>
   .evidence-row{ display:grid; grid-template-columns:76px 1fr; gap:8px; font-size:11.5px; padding:3px 0; }
   .evidence-row b{ color:var(--muted); font-weight:500; }
   .evidence-row span{ word-break:break-all; font-family:var(--mono); }
+  .log-sheet{ max-width:860px; }
+  .log-undo{ border:1px solid var(--line); background:var(--surface); color:var(--brand-ink);
+    border-radius:6px; padding:3px 9px; font-size:11.5px; cursor:pointer; }
+  .log-undo:disabled{ opacity:.45; cursor:default; }
+  .cl-item{ font-size:12px; line-height:1.6; padding:6px 8px; border:1px solid var(--line);
+    border-radius:8px; background:var(--surface); }
+  .cl-item .path{ max-width:100%; white-space:normal; }
 </style>
 </head>
 <body>
@@ -10764,6 +10997,7 @@ ASSETS_PAGE = r"""<!DOCTYPE html>
         <button class="btn" id="btnConfig">配置目录</button>
         <button class="btn" id="btnSnapshot">保存快照</button>
         <button class="btn" id="btnDiff">快照对比</button>
+        <button class="btn" id="btnCleanupLog">清理记录</button>
         <button class="btn" id="btnExport">导出</button>
       </div>
     </header>
@@ -10778,7 +11012,7 @@ ASSETS_PAGE = r"""<!DOCTYPE html>
         <button class="chip" data-view="reclaim">可回收</button>
         <button class="chip" data-view="out">未在 aihub 收录</button>
       </div>
-      <div class="summary" id="reclaimNote" style="margin:-4px 0 12px">「可回收」只是建议，不会删除任何文件；实际清理需后续版本逐项确认。</div>
+      <div class="summary" id="reclaimNote" style="margin:-4px 0 12px">「可回收」先给建议；实际清理只移入系统废纸篓、逐批二次确认、可撤销，并写入本机审计记录。</div>
       <div class="toolbar">
         <input type="search" id="q" placeholder="搜索名称、路径或来源">
         <select id="fCat"><option value="">全部类别</option></select>
@@ -10793,6 +11027,8 @@ ASSETS_PAGE = r"""<!DOCTYPE html>
         <select id="fSort">
           <option value="size">按大小</option><option value="name">按名称</option><option value="time">按创建时间</option>
         </select>
+        <input type="number" id="fMinGB" min="0" step="0.1" placeholder="最小 GB" title="按大小筛选（GB）" style="width:96px">
+        <input type="date" id="fAfter" title="创建时间不早于">
         <button class="btn" id="btnView">目录树视图</button>
         <div class="progress" id="prog" hidden><i></i></div>
         <span class="summary" id="jobText"></span>
@@ -10823,6 +11059,7 @@ ASSETS_PAGE = r"""<!DOCTYPE html>
       <label class="check"><input type="checkbox" id="dIgnored"> 在清单中忽略此项</label>
       <div class="summary" id="dLinks"></div>
       <div class="tools">
+        <button class="btn" id="dCleanup" hidden>清理到废纸篓</button>
         <button class="btn" id="dCopy">复制路径</button>
         <button class="btn" id="dSave">保存标记</button>
         <button class="btn" id="dClose">关闭</button>
@@ -10875,6 +11112,35 @@ ASSETS_PAGE = r"""<!DOCTYPE html>
       </div>
       <div class="summary" id="diffNote"></div>
       <div class="tools"><button class="btn" id="diffClose">关闭</button></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="cleanupModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h3>确认清理到废纸篓</h3><button class="x" id="clCloseX">✕</button></div>
+    <div class="sheet-body">
+      <div class="summary" id="clNote"></div>
+      <div class="field" id="clList"></div>
+      <div class="summary">仅移动本机路径到系统废纸篓，不直接删除；运行中、被依赖、系统目录会被自动拦截。可在「清理记录」里撤销还原。</div>
+      <div class="tools">
+        <button class="btn" id="clRun">确认清理</button>
+        <button class="btn" id="clClose">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="logModal" hidden>
+  <div class="sheet log-sheet">
+    <div class="sheet-head"><h3>清理记录与撤销</h3><button class="x" id="logCloseX">✕</button></div>
+    <div class="sheet-body">
+      <div class="summary" id="logNote"></div>
+      <div class="panel diff-table">
+        <table>
+          <thead><tr><th>时间</th><th>资产</th><th>大小</th><th>结果</th><th>撤销</th></tr></thead>
+          <tbody id="logRows"></tbody>
+        </table>
+      </div>
+      <div class="tools"><button class="btn" id="logClose">关闭</button></div>
     </div>
   </div>
 </div>
@@ -11085,14 +11351,23 @@ function evidenceHtml(rec){
 }
 const EXPORT_FIELDS = [
   ["name","名称"], ["category","类别"], ["path","路径"], ["real_path","真实路径"],
-  ["size","大小（字节）"], ["file_count","文件数"], ["source","发现来源"], ["evidence","判定依据"],
+  ["size","大小（字节）"], ["exclusive_size","独占大小（字节）"], ["shared_size","共享大小（字节）"],
+  ["shared_with","共享引用数"], ["file_count","文件数"], ["source","发现来源"], ["evidence","判定依据"],
   ["confidence_label","置信度"], ["status","状态"], ["created","创建时间"], ["modified","修改时间"],
   ["aihub_page","关联页面"], ["entity_id","关联ID"], ["tags","标签"], ["note","备注"], ["ignored","已忽略"],
   ["reclaimable_size","可回收大小（字节）"], ["reclaim_label","回收建议"], ["reclaim_reason","建议原因"]
 ];
+function exportVal(i, key){
+  if (key === "tags") return (i.tags || []).join(", ");
+  if (key === "ignored") return i.ignored ? "是" : "否";
+  if (key === "category") return CATS[i[key]] || i[key] || "";
+  if (key === "status") return STATES[i[key]] || i[key] || "";
+  if (key === "aihub_page") return PAGES[i[key]] || i[key] || "";
+  return i[key] == null ? "" : i[key];
+}
 function csvCell(v){
   let s = v == null ? "" : String(v);
-  if (/[",\\n\\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+  if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
 function downloadText(text, name, mime){
@@ -11111,15 +11386,13 @@ function updateExportNote(){
 function runExport(){
   const scope = $("#exScope").value, format = $("#exFormat").value;
   const arr = scope === "all" ? (data.items || []).slice() : filtered();
-  const stamp = new Date().toISOString().slice(0,19).replace(/[:T]/g, "-");
+  const d = new Date(), pad = n => String(n).padStart(2, "0");
+  const stamp = d.getFullYear() + "-" + pad(d.getMonth()+1) + "-" + pad(d.getDate()) +
+    "-" + pad(d.getHours()) + "-" + pad(d.getMinutes()) + "-" + pad(d.getSeconds());
   if (format === "json"){
     const out = arr.map(i => {
       const o = {};
-      EXPORT_FIELDS.forEach(f => {
-        o[f[1]] = f[0] === "tags" ? (i.tags || []).join(", ")
-          : (f[0] === "ignored" ? (i.ignored ? "是" : "否")
-          : (i[f[0]] == null ? "" : i[f[0]]));
-      });
+      EXPORT_FIELDS.forEach(f => { o[f[1]] = exportVal(i, f[0]); });
       o["AI 相关"] = aiLabel(i);
       o["证据链"] = (i.evidence_items || []).map(e => e.label + "：" + e.value).join("；");
       return o;
@@ -11130,17 +11403,12 @@ function runExport(){
     const head = EXPORT_FIELDS.map(f => f[1]).concat(["AI 相关", "证据链"]);
     const lines = [head.map(csvCell).join(",")];
     arr.forEach(i => {
-      const vals = EXPORT_FIELDS.map(f => {
-        const v = f[0] === "tags" ? (i.tags || []).join(", ")
-          : (f[0] === "ignored" ? (i.ignored ? "是" : "否")
-          : (i[f[0]] == null ? "" : i[f[0]]));
-        return csvCell(v);
-      });
+      const vals = EXPORT_FIELDS.map(f => csvCell(exportVal(i, f[0])));
       vals.push(csvCell(aiLabel(i)));
       vals.push(csvCell((i.evidence_items || []).map(e => e.label + "：" + e.value).join("；")));
       lines.push(vals.join(","));
     });
-    downloadText("\\ufeff" + lines.join("\\r\\n"), "aihub-assets-" + stamp + ".csv",
+    downloadText("\ufeff" + lines.join("\r\n"), "aihub-assets-" + stamp + ".csv",
       "text/csv;charset=utf-8");
   }
   $("#exportModal").hidden = true;
@@ -11167,6 +11435,8 @@ function filtered(){
   const q = ($("#q").value || "").toLowerCase().trim();
   const cat = $("#fCat").value, src = $("#fSource").value, ai = $("#fAi").value;
   const st = $("#fStatus").value, hub = $("#fHub").value, sort = $("#fSort").value;
+  const minGB = Number($("#fMinGB").value || 0), after = $("#fAfter").value;
+  const afterTs = after ? new Date(after + "T00:00:00").getTime() / 1000 : 0;
   let arr = (data.items || []).filter(i => {
     if (i.ignored) return false;
     if (q && (i.name + " " + i.path + " " + i.source + " " + i.evidence).toLowerCase().indexOf(q) < 0) return false;
@@ -11177,6 +11447,8 @@ function filtered(){
     if (st && i.status !== st) return false;
     if (hub === "in" && !i.in_aihub) return false;
     if (hub === "out" && i.in_aihub) return false;
+    if (minGB && (Number(i.size)||0) < minGB * 1024 * 1024 * 1024) return false;
+    if (afterTs && (!i.created_ts || Number(i.created_ts) < afterTs)) return false;
     return true;
   });
   if (quick === "ai") arr = arr.filter(i => i.ai_related);
@@ -11193,6 +11465,8 @@ function renderStats(){
   const s = data.summary || {};
   const cards = [
     ["总占用", fmtSize(s.total_size), "共 " + (s.count||0) + " 项资产"],
+    ["文件总数", String(s.file_count||0), "按扫描结果累计"],
+    ["共享占用", fmtSize(s.shared_size), "共享目录只计一次"],
     ["aihub 已收录", String(s.in_aihub_count||0), "项目 / 工具 / 运行时"],
     ["AI 相关", String(s.ai_count||0), "只是一个筛选标签"],
     ["近 7 天新增", String(s.recent_count||0), "按创建时间推测"],
@@ -11203,8 +11477,19 @@ function renderStats(){
   $("#stats").innerHTML = cards.map(c =>
     '<div class="stat"><div class="stat-label">' + c[0] + '</div><div class="stat-value">' +
     esc(c[1]) + '</div><div class="stat-sub">' + esc(c[2]) + '</div></div>').join("");
+  const cats = Object.keys(s.by_category || {}).sort((a,b) =>
+    Number(s.by_category[b]||0) - Number(s.by_category[a]||0));
+  const catHtml = cats.length ? cats.map(k => {
+    const bytes = Number(s.by_category[k])||0;
+    const pct = Number(s.total_size) ? Math.round(bytes * 100 / s.total_size) : 0;
+    return '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:12px">' +
+      '<span>' + esc(CATS[k] || k) + '</span><span class="num">' +
+      fmtSize(bytes) + ' · ' + pct + '%</span></div>';
+  }).join("") : '<div class="summary">暂无数据</div>';
   const top = s.top || [];
-  $("#topList").innerHTML = '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">占用 Top 10</div>' +
+  $("#topList").innerHTML = '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">分类占比</div>' +
+    catHtml +
+    '<div style="font-size:12px;color:var(--muted);margin:10px 0 8px">占用 Top 10</div>' +
     (top.length ? top.map((t,idx) =>
       '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:12px">' +
       '<span>' + (idx+1) + '. ' + esc(t.name) + '</span><span class="num">' + fmtSize(t.size) + '</span></div>').join("")
@@ -11225,7 +11510,9 @@ function renderTable(items){
     return '<tr>' +
       '<td><button class="link" data-id="' + esc(i.id) + '">' + esc(i.name) + '</button>' + ai + tags + warn + '</td>' +
       '<td>' + esc(CATS[i.category] || i.category || "其他") + '</td>' +
-      '<td class="num">' + fmtSize(i.size) + '</td>' +
+      '<td class="num">' + fmtSize(i.exclusive_size || i.size) +
+        ((i.shared_with||0) > 1 ? '<div class="reclaim-reason">共享 ' + i.shared_with + ' 处</div>' : '') +
+        '</td>' +
       '<td><div class="path" title="' + esc(desc) + '">' + esc(desc) + '</div></td>' +
       '<td>' + esc(i.source || "未知") +
         ((i.confidence === "low" || i.confidence === "unknown")
@@ -11269,15 +11556,76 @@ function render(){
   if (viewMode === "tree") renderTree(items);
   else renderTable(items);
 }
+function _fmtLogTime(ts){
+  const d = new Date((Number(ts)||0) * 1000);
+  return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" +
+    String(d.getDate()).padStart(2,"0") + " " + String(d.getHours()).padStart(2,"0") + ":" +
+    String(d.getMinutes()).padStart(2,"0");
+}
+function openCleanupModal(items){
+  const arr = items.slice(0, 10);
+  if (!arr.length) return toast("没有选中可回收资产");
+  $("#clNote").textContent = "将清理 " + arr.length + " 项（最多 10 项/批）：";
+  $("#clList").innerHTML = arr.map(i =>
+    '<div class="cl-item"><b>' + esc(i.name) + '</b> · ' + esc(i.reclaim_label || "") +
+    ' · ' + fmtSize(i.reclaimable_size || i.size) +
+    '<div class="path">' + esc(i.path || "") + '</div></div>').join("");
+  window._cleanupIds = arr.map(i => i.id);
+  $("#cleanupModal").hidden = false;
+}
+async function runCleanup(){
+  try {
+    const r = await api("/api/assets/cleanup", { ids: window._cleanupIds || [] });
+    $("#cleanupModal").hidden = true;
+    toast(r.message || (r.ok ? "清理完成" : "清理失败"));
+    closeDetail();
+    await load();
+  } catch(e){ toast("清理请求失败"); }
+}
+async function openCleanupLog(){
+  $("#logModal").hidden = false;
+  await loadCleanupLog();
+}
+async function loadCleanupLog(){
+  try {
+    const d = await api("/api/assets/cleanup-log");
+    const entries = d.entries || [];
+    $("#logNote").textContent = "共 " + d.count + " 条本机审计记录，仅保存在本机。";
+    $("#logRows").innerHTML = entries.length ? entries.map(e => {
+      const ok = e.ok ? '<span style="color:var(--ok,#15803D)">成功</span>'
+        : '<span style="color:var(--danger)">失败</span>';
+      const undo = e.ok && !e.undone
+        ? '<button class="log-undo" data-id="' + esc(e.id) + '">撤销</button>'
+        : (e.undone ? "已撤销" : "—");
+      return '<tr><td>' + esc(_fmtLogTime(e.time)) + '</td><td>' +
+        '<b>' + esc(e.name) + '</b><div class="path">' + esc(e.path) + '</div></td><td class="num">' +
+        fmtSize(e.size) + '</td><td>' + ok + (e.message ? '<div class="reclaim-reason">' +
+        esc(e.message) + '</div>' : '') + '</td><td>' + undo + '</td></tr>';
+    }).join("") : '<tr><td colspan="5" class="summary">暂无清理记录</td></tr>';
+    document.querySelectorAll("#logRows .log-undo").forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          const r = await api("/api/assets/undo", { id: btn.dataset.id });
+          toast(r.message || (r.ok ? "已撤销" : "撤销失败"));
+          await loadCleanupLog();
+          await load();
+        } catch(e){ toast("撤销请求失败"); }
+      };
+    });
+  } catch(e){ toast("读取清理记录失败"); }
+}
 function openDetail(id){
   current = (data.items || []).find(x => x.id === id) || null;
   if (!current) return;
   const rows = [
     ["名称", current.name], ["类别", CATS[current.category] || current.category],
     ["大小", fmtSize(current.size) + "（" + (current.file_count||0) + " 个文件" + (current.truncated?"，部分统计":"") + "）"],
+    ["独占大小", fmtSize(current.exclusive_size || current.size)],
+    ["共享大小", fmtSize(current.shared_size) + ((current.shared_with||0) > 1
+      ? "（被 " + current.shared_with + " 个项目引用）" : "")],
     ["路径", current.path || "（无本地路径）"], ["真实路径", current.real_path || "—"],
     ["来源", current.source || "未知"], ["依据", current.evidence || "—"],
-    ["AI 相关", current.ai_related ? "是" : "否"],
+    ["AI 相关", aiLabel(current)],
     ["aihub 收录", current.in_aihub ? "已收录" : "未收录"],
     ["状态", STATES[current.status] || current.status || "未知"],
     ["创建 / 修改", (current.created || "未知") + " / " + (current.modified || "未知")],
@@ -11290,13 +11638,18 @@ function openDetail(id){
   $("#dTags").value = (current.tags || []).join(", ");
   $("#dNote").value = current.note || "";
   $("#dIgnored").checked = !!current.ignored;
+  const canClean = (current.reclaim_level === "safe" || current.reclaim_level === "caution")
+    && Number(current.reclaimable_size) > 0;
+  $("#dCleanup").hidden = !canClean;
   const page = current.aihub_page || "";
-  const href = page.charAt(0) === "/" ? page : "/" + page;
+  const href = (page.charAt(0) === "/" ? page : "/" + page) +
+    (current.entity_id ? "?id=" + encodeURIComponent(current.entity_id) : "");
   $("#dLinks").innerHTML = (current.in_aihub && page
     ? '<a href="' + esc(href) + '">打开「' + esc(PAGES[page] || page) +
       '」</a> · 关联 ID：' + esc(current.entity_id || "—")
     : "该资产尚未在 aihub 中登记") +
-    '<div class="summary" style="margin-top:6px">回收建议仅供参考，当前版本不会删除任何文件。</div>';
+    (canClean ? '<div class="summary" style="margin-top:6px">该项可清理：只会移入系统废纸篓，需二次确认，可在清理记录里撤销。</div>'
+              : '<div class="summary" style="margin-top:6px">该项不建议回收，不提供清理按钮。</div>');
   $("#detail").hidden = false;
 }
 function closeDetail(){ $("#detail").hidden = true; current = null; }
@@ -11326,7 +11679,7 @@ async function load(){
   } catch(e){ toast("读取资产索引失败"); }
 }
 $("#q").oninput = render;
-["fCat","fSource","fAi","fStatus","fHub","fSort"].forEach(id => {
+["fCat","fSource","fAi","fStatus","fHub","fSort","fMinGB","fAfter"].forEach(id => {
   $("#" + id).onchange = render;
 });
 document.querySelectorAll("#quick .chip").forEach(chip => {
@@ -11402,6 +11755,14 @@ document.querySelectorAll("#diffChips .chip").forEach(chip => {
   };
 });
 $("#dClose").onclick = $("#dCloseX").onclick = closeDetail;
+$("#dCleanup").onclick = () => {
+  if (!current) return;
+  openCleanupModal([current]);
+};
+$("#clRun").onclick = runCleanup;
+$("#clClose").onclick = $("#clCloseX").onclick = () => { $("#cleanupModal").hidden = true; };
+$("#btnCleanupLog").onclick = openCleanupLog;
+$("#logClose").onclick = $("#logCloseX").onclick = () => { $("#logModal").hidden = true; };
 $("#dCopy").onclick = async () => {
   if (!current || !current.path) return toast("该项没有本地路径");
   try { await navigator.clipboard.writeText(current.path); toast("路径已复制"); }
@@ -11423,6 +11784,8 @@ document.addEventListener("keydown", e => {
     $("#cfgModal").hidden = true;
     $("#diffModal").hidden = true;
     $("#exportModal").hidden = true;
+    $("#cleanupModal").hidden = true;
+    $("#logModal").hidden = true;
   }
   if ((e.metaKey || e.ctrlKey) && !e.altKey && ["1", "2", "3", "4"].includes(e.key)){
     e.preventDefault();
