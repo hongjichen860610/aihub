@@ -1,6 +1,6 @@
 # AI Hub
 
-[版本与升级说明](CHANGELOG.md) · [架构与统计口径](ARCHITECTURE.md) · [开发约定](AGENTS.md)
+[升级路线图](ROADMAP.md) · [版本与升级说明](CHANGELOG.md) · [架构与统计口径](ARCHITECTURE.md) · [开发约定](AGENTS.md)
 
 > 一个零依赖的本地控制台：统一管理本机项目、AI 模型账号与命令行 AI 工具。
 
