@@ -51,7 +51,7 @@ def remember(proc, path, command):
 
 def owned(entry, project):
     return bool(entry.get("stamp") and
-                entry.get("directory") == os.path.realpath(project.get("path") or "") and
+                entry.get("directory") == os.path.realpath(os.path.expanduser(project.get("path") or "")) and
                 leader_stamp(entry.get("pid")) == entry["stamp"])
 
 

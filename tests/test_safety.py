@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hub import safety
+from hub import safety, projects
 
 
 class SafetyTests(unittest.TestCase):
@@ -21,6 +21,7 @@ class SafetyTests(unittest.TestCase):
                 ["sleep", "30"], cwd=root, start_new_session=True) as child:
             try:
                 entry = safety.remember(child, root, "sleep 30")
+                self.assertTrue(projects.ps_table()[child.pid]["stamp"])
                 self.assertFalse(safety.owned(entry, {"path": "/"}))
                 self.assertTrue(safety.terminate(entry, {"path": root}))
             finally:

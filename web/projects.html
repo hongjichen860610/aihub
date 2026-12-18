@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · 项目</title>
+<style>
+{{css}}</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="mark"></span><span>AI Hub</span></div>
+    <div class="rail-nav">
+      <a class="nav-btn is-active" href="/projects">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg>
+        <span>项目</span><span class="kbd">⌘1</span>
+      </a>
+      <a class="nav-btn" href="/models">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.8" cy="5.8" r="3"/><path d="M8 8l5 5M10.8 10.8l1.4-1.4M12 12l1.4-1.4" stroke-linecap="round"/></svg>
+        <span>模型</span><span class="kbd">⌘2</span>
+      </a>
+      <a class="nav-btn" href="/tools">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5l3 3-2 2-3-3zM8.5 4.5L2.5 10.5v3h3l6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>工具</span><span class="kbd">⌘3</span>
+      </a>
+      <a class="nav-btn" href="/assets">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/><path d="M4.5 5h.01M4.5 11h.01" stroke-linecap="round"/></svg>
+        <span>资产</span><span class="kbd">⌘4</span>
+      </a>
+    </div>
+    <div class="rail-sep"></div>
+    <div class="sec">分组</div>
+    <div id="groups"></div>
+    <div class="rail-foot">
+      <div class="foot-line">127.0.0.1:8799</div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h1>项目</h1>
+      <div class="summary" id="summary">加载中…</div>
+      <div class="tools">
+        <button class="btn" id="ghBtn">从 GitHub 导入</button>
+        <button class="btn" id="scanBtn">扫描项目</button>
+        <button class="btn primary" id="addBtn">＋ 新增项目</button>
+      </div>
+    </header>
+    <div class="page">
+      <div class="empty" id="empty" hidden>
+        <div class="empty-title">还没有项目</div>
+        <div class="empty-sub">自动扫描本机目录，或手动添加项目目录与启动命令。启动后会自动检测端口、PID、内存与日志。</div>
+        <div class="empty-actions">
+          <button class="btn primary" id="emptyScan">扫描项目</button>
+          <button class="btn" id="emptyAdd">手动添加</button>
+        </div>
+      </div>
+      <div class="grid" id="grid"></div>
+      <details class="ports-box" id="portsBox">
+        <summary>本机监听端口<span id="portCount"></span></summary>
+        <div class="table-wrap"><table id="portsTable"></table></div>
+      </details>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="modal" id="editModal">
+  <div class="sheet">
+    <div class="sheet-head"><h3 id="editTitle">新增项目</h3><button class="x" data-close="editModal">✕</button></div>
+    <div class="sheet-body">
+      <input type="hidden" id="pID">
+      <label class="field">项目名称<input id="pName" placeholder="如：约球吧"></label>
+      <div class="field">项目目录<div class="input-row"><input id="pPath" placeholder="/Users/you/code/project"><button class="btn subtle" type="button" id="pPathPick">选择…</button></div></div>
+      <div class="ai-row">
+        <select class="sel" id="aiProvider" title="AI 后端"></select>
+        <button class="btn" id="aiBtn" type="button">✦ AI 识别</button>
+        <label class="auto-check"><input type="checkbox" id="autoVerify">识别后自动试运行</label>
+        <span class="hint" id="aiStatus">AI 只给建议，试运行确认后再保存</span>
+      </div>
+      <div class="field"><span>启动命令</span>
+        <div class="input-row">
+          <input id="pStart" placeholder="npm run dev">
+          <button class="btn" id="verifyBtn" type="button">▶ 试运行</button>
+        </div>
+      </div>
+      <label class="field">端口（可选）<input id="pPort" placeholder="3000"></label>
+      <label class="field">后台路径（可选）<input id="pAdmin" placeholder="/admin"></label>
+      <div class="hint">端口仅用于启动前检查冲突，实际端口自动检测；填写后台路径后，卡片会多一个「后台」入口。</div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" data-close="editModal">取消</button>
+      <button class="btn primary" id="saveBtn">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="scanModal">
+  <div class="sheet wide">
+    <div class="sheet-head"><h3 id="scanTitle">扫描项目</h3><button class="x" data-close="scanModal">✕</button></div>
+    <div class="sheet-body">
+      <label class="field">扫描目录（每行一个）<textarea id="scanRoots" rows="3" placeholder="~/code"></textarea></label>
+      <div class="scan-bar">
+        <button class="btn" id="scanRun">开始扫描</button>
+        <span class="hint" id="scanStatus">支持 Node / Spring / Django / Go / Rust / Docker 等常见项目</span>
+        <label class="check"><input type="checkbox" id="scanAll"> 全选</label>
+      </div>
+      <div class="scan-list" id="scanList"></div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" data-close="scanModal">取消</button>
+      <button class="btn primary" id="scanImport">添加所选</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="ghModal">
+  <div class="sheet wide">
+    <div class="sheet-head"><h3 id="ghTitle">从 GitHub 导入</h3><button class="x" data-close="ghModal">✕</button></div>
+    <div class="sheet-body">
+      <label class="field">仓库地址<input id="ghUrl" placeholder="https://github.com/owner/repo 或 owner/repo"></label>
+      <div class="scan-bar">
+        <button class="btn" id="ghInspect">分析仓库</button>
+        <span class="hint" id="ghStatus">只读取 README 与配置文件，不下载代码</span>
+      </div>
+      <div id="ghPlan" hidden>
+        <div class="gh-repo" id="ghRepo"></div>
+        <div class="field">安装目录<div class="input-row"><input id="ghDir" placeholder="~/Projects/owner__repo"><button class="btn subtle" type="button" id="ghDirPick">选择…</button></div></div>
+        <div class="gh-flow" id="ghFlow"></div>
+        <div id="ghWarn"></div>
+        <details class="gh-readme" id="ghReadmeBox" hidden>
+          <summary>README 摘要</summary>
+          <pre id="ghReadme"></pre>
+        </details>
+      </div>
+      <pre class="log" id="ghLog" hidden></pre>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" data-close="ghModal">取消</button>
+      <button class="btn primary" id="ghImport" disabled>克隆并准备环境</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="logModal">
+  <div class="sheet wide">
+    <div class="sheet-head"><h3 id="logTitle">日志</h3><button class="x" data-close="logModal">✕</button></div>
+    <div class="sheet-body">
+      <pre class="log" id="logBody"></pre>
+      <div class="hint mono" id="logPath"></div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" id="logRefresh">刷新</button>
+      <button class="btn" data-close="logModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="diag" id="diag" hidden>
+  <div class="diag-mask" id="diagMask"></div>
+  <aside class="diag-panel" role="dialog" aria-modal="true" aria-labelledby="diagName">
+    <header class="diag-head">
+      <div class="diag-title">
+        <span class="dot" id="diagDot"></span>
+        <div class="diag-main">
+          <div class="diag-name" id="diagName">诊断</div>
+          <div class="diag-sub" id="diagSub"></div>
+        </div>
+      </div>
+      <button class="x" id="diagClose" type="button" aria-label="关闭诊断">✕</button>
+    </header>
+    <div class="diag-ctx" id="diagCtx"></div>
+    <div class="diag-log" id="diagLog"></div>
+    <div class="diag-quick" id="diagQuick">
+      <button class="dq" type="button" data-q="为什么起不来？先看最近日志，给出最可能的原因和下一步排查命令。">为什么起不来</button>
+      <button class="dq" type="button" data-q="这个项目现在跑在哪个端口？端口有没有被别的进程占用？">端口被占了吗</button>
+      <button class="dq" type="button" data-q="检查这个项目的环境依赖和启动命令是否正确，缺什么告诉我怎么装。">环境缺什么</button>
+    </div>
+    <form class="diag-form" id="diagForm">
+      <div class="diag-row">
+        <select class="sel" id="diagProvider" title="诊断后端">
+          <option value="claude">Claude Code</option>
+          <option value="ollama">Ollama</option>
+        </select>
+        <select class="sel" id="diagModel" title="模型"></select>
+        <button class="btn primary" id="diagSend" type="submit">发送</button>
+      </div>
+      <textarea id="diagInput" rows="3" placeholder="问这个项目的问题，⌘ + Enter 发送"></textarea>
+      <div class="diag-status" id="diagStatus"></div>
+    </form>
+  </aside>
+</div>
+
+<script>
+{{js}}</script>
+</body>
+</html>

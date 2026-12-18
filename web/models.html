@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · 模型</title>
+<style>
+{{css}}</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="mark"></span><span>AI Hub</span></div>
+    <div class="rail-nav">
+      <a class="nav-btn" href="/projects">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg>
+        <span>项目</span><span class="kbd">⌘1</span>
+      </a>
+      <a class="nav-btn is-active" href="/models">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.8" cy="5.8" r="3"/><path d="M8 8l5 5M10.8 10.8l1.4-1.4M12 12l1.4-1.4" stroke-linecap="round"/></svg>
+        <span>模型</span><span class="kbd">⌘2</span>
+      </a>
+      <a class="nav-btn" href="/tools">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5l3 3-2 2-3-3zM8.5 4.5L2.5 10.5v3h3l6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>工具</span><span class="kbd">⌘3</span>
+      </a>
+      <a class="nav-btn" href="/assets">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/><path d="M4.5 5h.01M4.5 11h.01" stroke-linecap="round"/></svg>
+        <span>资产</span><span class="kbd">⌘4</span>
+      </a>
+    </div>
+    <div class="rail-sep"></div>
+    <div class="sec">筛选</div>
+    <div id="filters"></div>
+    <div class="rail-foot">
+      <div class="foot-line">127.0.0.1:8799<br>密钥存于系统钥匙串</div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h1>模型与密钥</h1>
+      <div class="summary" id="summary">加载中…</div>
+      <div class="tools">
+        <button class="btn" id="balanceBtn">刷新余额</button>
+        <button class="btn primary" id="addBtn">添加平台</button>
+      </div>
+    </header>
+    <div class="page">
+      <div class="panel" id="panel"><div class="table-wrap"><table>
+        <thead><tr>
+          <th>平台</th><th>模型</th><th>额度</th><th>Key</th><th>有效期</th><th>状态</th><th></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div></div>
+      <div class="empty" id="empty" hidden>
+        <div class="empty-title">还没有记录任何平台</div>
+        <div class="empty-sub">添加平台后可以集中管理各家的模型、额度与密钥。额度既可以是免费额度，也可以是充值余额、代金券。密钥写入 macOS 钥匙串，models.json 只保存引用名和掩码。</div>
+        <div class="empty-actions"><button class="btn primary" id="emptyAdd">添加第一个平台</button></div>
+      </div>
+      <div class="tip">密钥保存在 macOS 钥匙串（服务名 aihub.models.*），models.json 不落明文。余额查询在添加平台时配置：可选内置预设或自定义接口路径与字段。</div>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="editModal">
+  <div class="sheet wide">
+    <div class="sheet-head"><h3 id="editTitle">添加平台</h3><button class="x" data-close="editModal">✕</button></div>
+    <div class="sheet-body">
+      <div class="field">
+        <label>平台模板</label>
+        <select id="mTemplate"></select>
+        <div class="hint">选择后自动填好接口地址与额度单位，地址仍可手动修改。</div>
+      </div>
+      <div class="f2">
+        <div class="field"><label>平台名称</label><input id="mVendor" placeholder="如 智谱 AI"></div>
+        <div class="field"><label>协议</label>
+          <select id="mProtocol">
+            <option value="openai">OpenAI 兼容</option>
+            <option value="anthropic">Anthropic 兼容</option>
+            <option value="custom">其他</option>
+          </select>
+        </div>
+      </div>
+      <div class="field"><label>Base URL</label><input id="mBaseUrl" placeholder="https://..."></div>
+      <div class="field">
+        <div class="labrow">
+          <label>API Key</label>
+          <button class="btn subtle" id="testKeyBtn" type="button">测试连接</button>
+        </div>
+        <input id="mKey" type="password" autocomplete="off" placeholder="粘贴 key，写入钥匙串">
+        <div class="hint" id="keyHint">编辑时留空表示不修改已保存的 key。</div>
+      </div>
+      <div class="field">
+        <div class="labrow">
+          <label>模型</label>
+          <button class="btn subtle" id="fetchBtn" type="button">从接口获取</button>
+        </div>
+        <textarea id="mModels" rows="4" placeholder="GLM-4-Flash|glm-4-flash&#10;每行一个，格式：显示名|模型ID，只写一个值时两者相同"></textarea>
+        <div class="hint">一个 key 支持多个模型时，一行一个；也可点右上角按钮按 key 自动拉取。选填。</div>
+      </div>
+      <div class="field">
+        <div class="labrow"><label>模型能力</label><button class="btn subtle" id="guessCapsBtn" type="button">按名称推测</button></div>
+        <div class="caps" id="capsBox"><div class="caps-empty">先填写上面的模型列表</div></div>
+        <div class="hint">视觉=能看图；代码=编码强度；上下文填 K；速度/价格用于挑快而便宜的模型；工具=tool calling 稳定。不确定就保持默认，只影响自动路由。</div>
+      </div>
+      <div class="f4">
+        <div class="field"><label>总额度</label><input id="mQuotaLimit" type="number" min="0" step="any" placeholder="0 表示未填写"></div>
+        <div class="field"><label>已用</label><input id="mQuotaUsed" type="number" min="0" step="any" placeholder="0"></div>
+        <div class="field"><label>单位</label>
+          <select id="mQuotaUnit"><option value="tokens">tokens</option><option value="次">次</option><option value="请求">请求</option><option value="元">元</option><option value="美元">美元</option></select>
+        </div>
+        <div class="field"><label>周期</label>
+          <select id="mQuotaPeriod">
+            <option value="day">每天</option><option value="month">每月</option>
+            <option value="5h">每 5 小时</option><option value="total">一次性</option><option value="none">不限</option>
+          </select>
+        </div>
+      </div>
+      <div class="hint">免费额度填上限；付费账号填充值总额或代金券面额，单位选「元」/「美元」。</div>
+      <div class="field">
+        <label>余额查询</label>
+        <select id="mBalPreset">
+          <option value="none">不支持（手动填写额度）</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="moonshot">Kimi / Moonshot</option>
+          <option value="siliconflow">硅基流动</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="custom">自定义接口</option>
+        </select>
+      </div>
+      <div class="stack" id="balCustom" hidden>
+        <div class="f2">
+          <div class="field"><label>接口路径</label><input id="mBalPath" placeholder="/users/me/balance"></div>
+          <div class="field"><label>余额字段</label><input id="mBalField" placeholder="data.available_balance"></div>
+        </div>
+        <div class="f2">
+          <div class="field"><label>扣减字段（可选）</label><input id="mBalField2" placeholder="data.total_usage"></div>
+          <div class="field"><label>单位</label><select id="mBalUnit"><option value="元">元</option><option value="美元">美元</option></select></div>
+        </div>
+        <div class="hint">路径相对 Base URL；字段支持 data.balance、balance_infos[0].total_balance。扣减字段用于「总额减已用」型接口。</div>
+      </div>
+      <div class="f2">
+        <div class="field"><label>有效期至</label><input id="mExpire" type="date"></div>
+        <div class="field"><label>备注</label><input id="mNote" placeholder="可选"></div>
+      </div>
+      <label class="checkline"><input type="checkbox" id="mEnabled" checked> 启用该平台</label>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" data-close="editModal">取消</button>
+      <button class="btn primary" id="saveBtn">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+{{js}}</script>
+</body>
+</html>

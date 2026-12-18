@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · 资产</title>
+<style>
+{{css}}</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="mark"></span><span>AI Hub</span></div>
+    <div class="rail-nav">
+      <a class="nav-btn" href="/projects">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg>
+        <span>项目</span><span class="kbd">⌘1</span>
+      </a>
+      <a class="nav-btn" href="/models">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.8" cy="5.8" r="3"/><path d="M8 8l5 5M10.8 10.8l1.4-1.4M12 12l1.4-1.4" stroke-linecap="round"/></svg>
+        <span>模型</span><span class="kbd">⌘2</span>
+      </a>
+      <a class="nav-btn" href="/tools">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5l3 3-2 2-3-3zM8.5 4.5L2.5 10.5v3h3l6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>工具</span><span class="kbd">⌘3</span>
+      </a>
+      <a class="nav-btn is-active" href="/assets">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/><path d="M4.5 5h.01M4.5 11h.01" stroke-linecap="round"/></svg>
+        <span>资产</span><span class="kbd">⌘4</span>
+      </a>
+    </div>
+    <div class="rail-foot"><div class="foot-line">127.0.0.1:8799</div></div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h1>本机资产</h1>
+      <div class="summary" id="scanInfo">正在读取索引…</div>
+      <div class="tools">
+        <button class="btn" id="btnScan">重新扫描</button>
+        <button class="btn" id="btnConfig">配置目录</button>
+        <button class="btn" id="btnSnapshot">保存快照</button>
+        <button class="btn" id="btnDiff">快照对比</button>
+        <button class="btn" id="btnCleanupLog">清理记录</button>
+        <button class="btn" id="btnExport">导出</button>
+      </div>
+    </header>
+    <div class="page">
+      <div class="stats" id="stats"></div>
+      <div class="panel" id="topList" style="padding:12px 14px;margin-bottom:12px"></div>
+      <div class="chips" id="quick">
+        <button class="chip on" data-view="all">全部资产</button>
+        <button class="chip" data-view="ai">AI 相关</button>
+        <button class="chip" data-view="recent">最近 7 天</button>
+        <button class="chip" data-view="big">大件（≥1GB）</button>
+        <button class="chip" data-view="reclaim">可回收</button>
+        <button class="chip" data-view="out">未在 aihub 收录</button>
+      </div>
+      <div class="summary" id="reclaimNote" style="margin:-4px 0 12px">「可回收」先给建议；实际清理只移入系统废纸篓、逐批二次确认、可撤销，并写入本机审计记录。</div>
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="搜索名称、路径或来源">
+        <select id="fCat"><option value="">全部类别</option></select>
+        <select id="fSource"><option value="">全部来源</option></select>
+        <select id="fAi">
+          <option value="">全部</option><option value="ai">仅 AI 相关</option><option value="non">仅非 AI</option>
+        </select>
+        <select id="fStatus"><option value="">全部状态</option></select>
+        <select id="fHub">
+          <option value="">全部收录状态</option><option value="in">aihub 已收录</option><option value="out">未收录</option>
+        </select>
+        <select id="fSort">
+          <option value="size">按大小</option><option value="name">按名称</option><option value="time">按创建时间</option>
+        </select>
+        <input type="number" id="fMinGB" min="0" step="0.1" placeholder="最小 GB" title="按大小筛选（GB）" style="width:96px">
+        <input type="date" id="fAfter" title="创建时间不早于">
+        <button class="btn" id="btnView">目录树视图</button>
+        <div class="progress" id="prog" hidden><i></i></div>
+        <span class="summary" id="jobText"></span>
+      </div>
+      <div class="panel" id="tableWrap">
+        <table>
+          <thead><tr><th>名称</th><th>类别</th><th class="num">大小</th><th>路径 / 说明</th><th>来源</th><th>状态</th><th>回收建议</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="panel tree" id="treeWrap" hidden></div>
+      <button class="btn more" id="btnMore" hidden>显示更多</button>
+      <div class="empty" id="empty" hidden>
+        <div class="empty-title">还没有扫描结果</div>
+        <div class="empty-sub">点右上角「重新扫描」，程序会只读检查本机工具、项目、依赖与缓存，并把结果保存在本机。扫描不会修改或删除任何文件。</div>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="modal" id="detail" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h3>资产详情</h3><button class="x" id="dCloseX">✕</button></div>
+    <div class="sheet-body">
+      <dl class="kv" id="detailKV"></dl>
+      <div class="evidence-box" id="dEvidence"></div>
+      <label class="field">标签（逗号分隔）<input id="dTags" placeholder="例如：常用、待确认"></label>
+      <label class="field">备注<textarea id="dNote" placeholder="只保存在本机"></textarea></label>
+      <label class="check"><input type="checkbox" id="dIgnored"> 在清单中忽略此项</label>
+      <div class="summary" id="dLinks"></div>
+      <div class="tools">
+        <button class="btn" id="dCleanup" hidden>清理到废纸篓</button>
+        <button class="btn" id="dCopy">复制路径</button>
+        <button class="btn" id="dSave">保存标记</button>
+        <button class="btn" id="dClose">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="cfgModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h3>扫描配置</h3><button class="x" id="cfgCloseX">✕</button></div>
+    <div class="sheet-body">
+      <label class="field">扫描根目录（每行一个）<textarea id="cfgRoots"></textarea></label>
+      <label class="field">排除规则（每行一个，支持 * 通配）<textarea id="cfgExclude"></textarea></label>
+      <div class="summary">个人目录默认不扫；填入后才会纳入扫描。保存后点「重新扫描」生效。</div>
+      <div class="tools">
+        <button class="btn" id="cfgSave">保存配置</button>
+        <button class="btn" id="cfgClose">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="diffModal" hidden>
+  <div class="sheet diff-sheet">
+    <div class="sheet-head"><h3>快照差异对比</h3><button class="x" id="diffCloseX">✕</button></div>
+    <div class="sheet-body">
+      <div class="diff-pick">
+        <label class="field">旧快照（基准）<select id="diffBase"></select></label>
+        <div class="diff-arrow">→</div>
+        <label class="field">新快照<select id="diffTarget"></select></label>
+      </div>
+      <div class="tools">
+        <button class="btn" id="diffRun">开始对比</button>
+        <button class="btn" id="diffRefresh">刷新快照列表</button>
+      </div>
+      <div class="diff-snaps" id="diffSnaps"></div>
+      <div class="stats" id="diffStats"></div>
+      <div class="chips" id="diffChips">
+        <button class="chip on" data-kind="all">全部</button>
+        <button class="chip" data-kind="added">新增</button>
+        <button class="chip" data-kind="removed">消失</button>
+        <button class="chip" data-kind="increased">变大</button>
+        <button class="chip" data-kind="decreased">变小</button>
+        <button class="chip" data-kind="changed">属性变化</button>
+      </div>
+      <div class="panel diff-table">
+        <table>
+          <thead><tr><th>名称 / 路径</th><th class="num">变化</th><th>类别</th><th>类型</th><th>变更明细</th></tr></thead>
+          <tbody id="diffRows"></tbody>
+        </table>
+      </div>
+      <div class="summary" id="diffNote"></div>
+      <div class="tools"><button class="btn" id="diffClose">关闭</button></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="cleanupModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h3>确认清理到废纸篓</h3><button class="x" id="clCloseX">✕</button></div>
+    <div class="sheet-body">
+      <div class="summary" id="clNote"></div>
+      <div class="field" id="clList"></div>
+      <div class="summary">仅移动本机路径到系统废纸篓，不直接删除；运行中、被依赖、系统目录会被自动拦截。可在「清理记录」里撤销还原。</div>
+      <div class="tools">
+        <button class="btn" id="clRun">确认清理</button>
+        <button class="btn" id="clClose">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="logModal" hidden>
+  <div class="sheet log-sheet">
+    <div class="sheet-head"><h3>清理记录与撤销</h3><button class="x" id="logCloseX">✕</button></div>
+    <div class="sheet-body">
+      <div class="summary" id="logNote"></div>
+      <div class="panel diff-table">
+        <table>
+          <thead><tr><th>时间</th><th>资产</th><th>大小</th><th>结果</th><th>撤销</th></tr></thead>
+          <tbody id="logRows"></tbody>
+        </table>
+      </div>
+      <div class="tools"><button class="btn" id="logClose">关闭</button></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="exportModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h3>导出资产清单</h3><button class="x" id="exCloseX">✕</button></div>
+    <div class="sheet-body">
+      <label class="field">范围<select id="exScope">
+        <option value="filtered">当前筛选结果</option><option value="all">全部资产</option>
+      </select></label>
+      <label class="field">格式<select id="exFormat">
+        <option value="csv">CSV（Excel 可直接打开）</option><option value="json">JSON</option>
+      </select></label>
+      <div class="summary" id="exNote"></div>
+      <div class="tools">
+        <button class="btn" id="exRun">下载</button>
+        <button class="btn" id="exClose">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+<script>
+{{js}}</script>
+</body>
+</html>

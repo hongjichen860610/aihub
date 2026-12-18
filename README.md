@@ -1,5 +1,7 @@
 # AI Hub
 
+[版本与升级说明](CHANGELOG.md) · [架构与统计口径](ARCHITECTURE.md) · [开发约定](AGENTS.md)
+
 > 一个零依赖的本地控制台：统一管理本机项目、AI 模型账号与命令行 AI 工具。
 
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
@@ -7,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey)]()
 
-`aihub.py` 是单文件 Python 程序，只用标准库，没有 `requirements.txt`，也没有构建步骤。运行后在本机 `http://127.0.0.1:8799` 打开四个页面：
+`aihub.py` 是启动入口，运行时需保留同级的 `hub/` 和 `web/` 目录，只用标准库，没有 `requirements.txt`，也没有构建步骤。运行后在本机 `http://127.0.0.1:8799` 打开四个页面：
 
 | 页面 | 解决什么问题 |
 | --- | --- |
@@ -34,7 +36,7 @@
 
 ### 项目
 - 自动扫描目录，识别 Node / Python / Java / Go 等项目并给出启动命令与端口
-- 启动命令会**实际执行验证**，失败时调用 AI 结合报错给出修正建议
+- 识别默认仅分析，选择试运行后会**实际执行启动命令**，失败时调用 AI 结合报错给出修正建议
 - 卡片展示运行状态、端口、PID、CPU、内存、运行时长，端口可点击直达
 - 一键启动 / 停止 / 重启 / 查看日志；识别到后台入口时提供独立按钮
 - 环境诊断：对比项目声明的 Node / Python / Java 版本与本机版本，给出缺失依赖提示
@@ -83,7 +85,7 @@ cp projects.example.json projects.json   # 可选：预置项目列表
 cp models.example.json models.json       # 可选：预置模型账号（密钥仍需在页面里填写）
 ```
 
-修改端口：编辑 [aihub.py](aihub.py) 顶部的 `PORT`。
+修改端口：编辑 [hub/core.py](hub/core.py) 顶部的 `PORT`。
 
 ## 数据文件
 
@@ -149,9 +151,9 @@ curl -H 'X-AIHub: 1' -H 'Content-Type: application/json' \
 
 ## English
 
-**AI Hub** is a zero-dependency, single-file local dashboard for managing development projects, AI model accounts, and command-line AI tools — all from `http://127.0.0.1:8799`.
+**AI Hub** is a zero-dependency local dashboard for managing development projects, AI model accounts, and command-line AI tools — all from `http://127.0.0.1:8799`.
 
-- **Projects** — scans your folders, detects start commands and ports, actually verifies them, and shows running state, PID, CPU/memory, logs, and environment version issues.
+- **Projects** — scans your folders, detects start commands and ports, optionally verifies them, and shows running state, PID, CPU/memory, logs, and environment version issues.
 - **Models** — manages multi-vendor API accounts (OpenAI / Anthropic compatible), per-model capability tags, balance queries, and connectivity tests. Secrets live in the macOS Keychain; config files only hold references and masked hints.
 - **Tools** — detects Ollama, Claude Code, and OpenClaw, and lets you plug in any CLI via a `{prompt}` template.
 

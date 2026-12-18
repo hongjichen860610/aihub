@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · 工具</title>
+<style>
+{{css}}</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="mark"></span><span>AI Hub</span></div>
+    <div class="rail-nav">
+      <a class="nav-btn" href="/projects">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg>
+        <span>项目</span><span class="kbd">⌘1</span>
+      </a>
+      <a class="nav-btn" href="/models">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.8" cy="5.8" r="3"/><path d="M8 8l5 5M10.8 10.8l1.4-1.4M12 12l1.4-1.4" stroke-linecap="round"/></svg>
+        <span>模型</span><span class="kbd">⌘2</span>
+      </a>
+      <a class="nav-btn is-active" href="/tools">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5l3 3-2 2-3-3zM8.5 4.5L2.5 10.5v3h3l6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>工具</span><span class="kbd">⌘3</span>
+      </a>
+      <a class="nav-btn" href="/assets">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/><path d="M4.5 5h.01M4.5 11h.01" stroke-linecap="round"/></svg>
+        <span>资产</span><span class="kbd">⌘4</span>
+      </a>
+    </div>
+    <div class="rail-sep"></div>
+    <div class="sec">说明</div>
+    <div class="rail-foot">AI 只给建议<br>规则识别始终可用</div>
+    <div class="rail-foot">127.0.0.1:8799</div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h1>工具与后端</h1>
+      <div class="summary" id="summary">加载中…</div>
+      <div class="tools">
+        <button class="btn" id="refreshBtn">刷新状态</button>
+        <button class="btn primary" id="addBtn">＋ 添加 CLI</button>
+      </div>
+    </header>
+    <div class="page">
+      <section class="block">
+        <div class="block-head">
+          <h2>CLI 模型绑定</h2>
+          <span class="hint">切换后写入 Claude Code 配置，新开的终端会话生效</span>
+          <div class="right">
+            <button class="btn subtle" id="verifyClaudeBtn">验证</button>
+            <button class="btn subtle" id="restoreClaudeBtn">恢复默认</button>
+          </div>
+        </div>
+        <div class="bind" id="claudeBind"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>本机 AI 工具</h2>
+          <span class="hint">自动探测，无需配置</span>
+        </div>
+        <div class="list" id="builtinList"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>环境工具</h2>
+          <span class="hint">版本管理工具与本机运行时，自动探测</span>
+        </div>
+        <div class="list" id="envList"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>兼容账号</h2>
+          <span class="hint">来自「模型」页的 OpenAI / Anthropic 接口账号</span>
+          <div class="right"><a class="btn subtle" href="/models">管理账号</a></div>
+        </div>
+        <div class="list" id="httpList"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head">
+          <h2>自定义 CLI</h2>
+          <span class="hint">codex、gemini-cli 等，命令模板里用 {prompt} 占位</span>
+          <div class="right"><button class="btn subtle" id="addBtn2">＋ 添加</button></div>
+        </div>
+        <div class="list" id="customList"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="modal" id="toolModal">
+  <div class="sheet">
+    <div class="sheet-head"><h3 id="toolTitle">添加 CLI 工具</h3><button class="x" data-close="toolModal">✕</button></div>
+    <div class="sheet-body">
+      <input type="hidden" id="tID">
+      <div class="f2">
+        <label class="field">名称<input id="tLabel" placeholder="如 Codex"></label>
+        <label class="field">超时（秒）<input id="tTimeout" placeholder="300"></label>
+      </div>
+      <label class="field">命令模板
+        <input id="tCommand" placeholder="codex exec &quot;{prompt}&quot;">
+        <div class="hint">按空格分词后原样执行，不经过 shell。arg 模式必须有一个独立的 {prompt}；stdin 模式把提示词写进标准输入。</div>
+      </label>
+      <div class="f2">
+        <label class="field">提示词传入方式
+          <select id="tInput">
+            <option value="arg">命令参数（{prompt}）</option>
+            <option value="stdin">标准输入 stdin</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="tEnabled" checked> 启用</label>
+      </div>
+      <div class="hint">示例：codex exec "{prompt}" · gemini -p "{prompt}" · 自定义脚本 /path/to/run.sh（stdin 模式）<br>
+        自定义 CLI 只能拿到注入的项目上下文，不能自行读文件；需要读代码请用 Claude Code / OpenClaw。</div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" data-close="toolModal">取消</button>
+      <button class="btn primary" id="saveBtn">保存并测试</button>
+    </div>
+  </div>
+</div>
+
+<script>
+{{js}}</script>
+</body>
+</html>
