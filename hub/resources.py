@@ -8,7 +8,8 @@ from .assets import assets_payload
 from .environment import load_env_prefs, local_versions, version_satisfies
 from .projects import collect_projects
 from .storage import load_projects, save_projects
-from .tools import AI_TOOLS, load_custom_tools
+from .agents import CATALOG
+from .tools import load_custom_tools
 
 RUNTIMES = {"python": "Python", "node": "Node.js", "java": "Java", "go": "Go",
             "rust": "Rust", "npm": "npm", "pnpm": "pnpm", "yarn": "Yarn", "bun": "Bun"}
@@ -20,7 +21,7 @@ DEPENDENCIES = ("node_modules", ".venv", "venv", "target", "build", "dist", ".gr
 
 
 def tool_labels():
-    labels = {t["id"]: t["label"] for t in AI_TOOLS}
+    labels = {t[0]: t[1] for t in CATALOG}
     labels.update({"custom:" + t["id"]: t["label"] for t in load_custom_tools()})
     return labels
 

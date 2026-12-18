@@ -60,7 +60,7 @@ function evidence(e){
   if(e.kind==="进程"){
     return '<p>'+e.source+'</p></div>'+(e.ports.map(n=>'<a href="/projects?port='+Number(n)+'&pid='+Number(e.pid)+'">:'+Number(n)+' ↗</a>').join(" ") || '<small>无监听端口</small>');
   }
-  return '<p>'+e.source+'</p></div>'+(Object.hasOwnProperty.call(data.tools,e.tool)?'<a href="/tools?id='+encode(e.tool)+'">查看工具 ↗</a>':"")+
+  return '<p>'+e.source+'</p></div>'+(Object.hasOwnProperty.call(data.tools,e.tool)?'<a href="'+(e.tool.startsWith("custom:")?"/tools":"/agents")+'?id='+encode(e.tool)+'">查看工具 ↗</a>':"")+
     (!reverse?'<button data-remove="'+esc(e.tool)+'">解除关联</button>':"");
 }
 function row(label,edge){

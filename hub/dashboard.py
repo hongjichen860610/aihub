@@ -5,6 +5,7 @@ import time
 from urllib.parse import urlencode
 
 from . import __version__, status_cache
+from .agents import CATALOG, SWITCH
 from .assets import assets_payload
 from .core import BASE_DIR
 from .models import account_status, clean_models, load_models
@@ -70,6 +71,8 @@ def search_index():
         add("账号", vendor, a.get("protocol", ""), url)
         for m in clean_models(a.get("models")):
             add("模型", m["name"], vendor + " · " + m["model_id"], url)
+    for aid, name, *_ in (*CATALOG, SWITCH):
+        add("Agent", name, "安装与配置", link("agents", id=aid))
     for t in AI_TOOLS:
         add("工具", t["label"], t["id"], link("tools", id=t["id"]))
     for t in load_custom_tools():

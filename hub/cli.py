@@ -46,8 +46,25 @@ def save_cli_state(state):
         pass
 
 
+def external_management():
+    return load_cli_state().get("claude_management", "aihub") != "aihub"
+
+
+@safety.serialized(CLI_LOCK)
+def set_management(payload):
+    mode = payload.get("mode")
+    if mode not in ("external", "aihub"):
+        return {"ok": False, "message": "未知管理模式"}
+    state = load_cli_state()
+    state["claude_management"] = mode
+    save_cli_state(state)
+    return {"ok": True, "external": mode == "external"}
+
+
 def claude_binding():
     """当前生效的 Claude Code 绑定，未绑定返回 None。"""
+    if external_management():
+        return None
     entry = load_cli_state().get("claude")
     active = entry.get("active") if isinstance(entry, dict) else None
     if not isinstance(active, dict):
@@ -186,8 +203,11 @@ def _claude_binding_models():
     return models
 
 
+@safety.serialized(CLI_LOCK)
 def apply_claude_binding(account_id, model, key_mode="helper"):
     """把全局绑定写入 ~/.claude/settings.json，首次写入前自动备份。"""
+    if external_management():
+        return {"ok": False, "message": "Claude Code 由外部管理，已禁止修改全局配置"}
     account_id = str(account_id or "").strip()
     model = str(model or "").strip()
     key_mode = "helper" if key_mode == "helper" else "plain"
@@ -296,10 +316,15 @@ def apply_claude_binding(account_id, model, key_mode="helper"):
 def restore_claude_binding():
     """还原切换前的 Claude Code 配置。"""
     with CLI_LOCK:
+        if external_management():
+            return {"ok": False, "message": "外部管理模式下不能恢复全局配置"}
         state = load_cli_state()
         entry = state.get("claude") if isinstance(state.get("claude"), dict) else {}
         backup = entry.get("backup") if isinstance(entry.get("backup"), dict) else None
-        if backup and backup.get("existed") and isinstance(backup.get("content"), dict):
+        if not backup or not isinstance(backup.get("existed"), bool) or (
+                backup["existed"] and not isinstance(backup.get("content"), dict)):
+            return {"ok": False, "message": "没有有效的 AI Hub 配置备份，已取消恢复"}
+        if backup["existed"]:
             try:
                 _write_claude_settings(backup["content"])
             except Exception as exc:
@@ -429,11 +454,12 @@ def clis_payload():
         "path": path or "",
         "version": claude_version() if path else "",
         "config_path": CLAUDE_SETTINGS_FILE,
+        "external": external_management(),
         "binding": claude_binding(),
         "settings": claude_settings_drift(),
         "conflicts": claude_shell_conflicts(),
         "verify": entry.get("verify") if isinstance(entry.get("verify"), dict) else {},
-        "models": _claude_binding_models(),
+        "models": [] if external_management() else _claude_binding_models(),
         "has_backup": isinstance(entry.get("backup"), dict),
     }]}
 

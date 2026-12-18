@@ -11,8 +11,8 @@
   dialog.innerHTML = '<header><input placeholder="搜项目、端口、模型、工具、资产…" aria-label="搜索资源" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="hub-results"><button>关闭</button></header><div id="hub-results" role="listbox"></div><footer>↑ ↓ 选择　↵ 打开　Esc 关闭</footer>';
   document.body.append(dialog);
   const input = dialog.querySelector("input"), list = dialog.querySelector("#hub-results");
-  const pages = ["总览","项目","模型","工具","资产","资源关联"].map((x,i) =>
-    ["页面",x,"",["/","/projects","/models","/tools","/assets","/resources"][i]]);
+  const pages = ["总览","项目","模型","工具","资产","资源关联","Agent 管理"].map((x,i) =>
+    ["页面",x,"",["/","/projects","/models","/tools","/assets","/resources","/agents"][i]]);
   let rows = [], cursor = -1, loading = false, failed = false;
   function select(i){
     if (!list.children.length) return;

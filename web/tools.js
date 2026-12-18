@@ -33,6 +33,7 @@ function claudeCli(){
 function claudeBindRows(){
   const c = claudeCli();
   if (!c) return '<div class="empty-row">加载中…</div>';
+  if (c.external) return '<div class="bind-hint">外部管理中，AI Hub 已暂停 Claude Code 全局绑定、验证与恢复。<a href="/agents">管理模式 →</a></div>';
   const b = c.binding;
   const st = c.settings || {};
   const verify = c.verify || {};
@@ -107,6 +108,7 @@ function wireClaudeBind(){
     const raw = $("#claudeModelSel").value || "";
     const cut = raw.indexOf("|");
     if (cut < 0){ toast("请先选择一个模型"); return; }
+    if (!confirm("将修改 Claude Code 全局配置。如果使用 CC Switch，请取消并在 Agents 页面选择外部管理。仍要写入吗？")) return;
     btn.disabled = true;
     btn.textContent = "写入中…";
     try{
@@ -224,7 +226,8 @@ function render(){
   const custom = data.tools.filter(t => t.kind === "custom").length;
   const claude = claudeCli();
   const bound = claude && claude.binding ? " · Claude 已绑定 " + claude.binding.model : "";
-  $("#restoreClaudeBtn").disabled = !(claude && (claude.binding || claude.has_backup));
+  $("#restoreClaudeBtn").disabled = !claude || claude.external || !claude.has_backup;
+  $("#verifyClaudeBtn").disabled = !claude || claude.external || !claude.binding;
   $("#summary").textContent = avail + " 个可用后端 · " + custom + " 个自定义 CLI · " +
     ((data.http || []).length) + " 个兼容账号" + bound;
   document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openEdit(b.dataset.edit));
@@ -336,13 +339,13 @@ $("#verifyClaudeBtn").onclick = async () => {
   }catch(err){
     toast("验证失败：" + err.message);
   }finally{
-    btn.disabled = false;
+    btn.disabled = !!claudeCli()?.external || !claudeCli()?.binding;
     btn.textContent = "验证";
   }
 };
 
 $("#restoreClaudeBtn").onclick = async () => {
-  if (!confirm("恢复切换前的 Claude Code 配置？当前模型绑定会被清除。")) return;
+  if (!confirm("恢复切换前的 Claude Code 配置？当前模型绑定会被清除，备份之后由 CC Switch 或手动写入的设置可能被覆盖。")) return;
   const res = await api("/api/clis/restore", { cli: "claude" });
   toast(res.message || (res.ok ? "已恢复" : "恢复失败"));
   if (res.ok) refresh();

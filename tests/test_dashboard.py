@@ -29,7 +29,7 @@ class DashboardTests(TestCase):
     def test_catalog(self):
         rows = dashboard.search_index()["rows"]
         self.assertNotIn("PRIVATE", json.dumps(rows))
-        self.assertEqual({r[0] for r in rows}, {"项目", "工具", "端口", "模型", "账号", "资产"})
+        self.assertEqual({r[0] for r in rows}, {"项目", "工具", "端口", "模型", "账号", "资产", "Agent"})
         self.assertIn("/assets?id=%2Ftmp%2Fa%26b", [r[-1] for r in rows])
         self.assertIn("/projects?port=1234&pid=22", [r[-1] for r in rows])
 
@@ -41,7 +41,7 @@ class DashboardTests(TestCase):
         self.assertNotIn("PRIVATE", json.dumps(data))
 
     def test_navigation(self):
-        for page in ("dashboard", "projects", "tools", "models", "assets", "resources"):
+        for page in ("dashboard", "projects", "tools", "models", "assets", "resources", "agents"):
             html = pages.render(page)
             self.assertEqual(html.count('aria-current="page"'), 1)
             self.assertIn('id="hub-search"', html)

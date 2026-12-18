@@ -9,18 +9,23 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey)]()
 
-`aihub.py` 是启动入口，运行时需保留同级的 `hub/` 和 `web/` 目录，只用标准库，没有 `requirements.txt`，也没有构建步骤。运行后在本机 `http://127.0.0.1:8799` 打开总览，可切换以下六个页面。
+`aihub.py` 是启动入口，运行时需保留同级的 `hub/` 和 `web/` 目录，只用标准库，没有 `requirements.txt`，也没有构建步骤。运行后在本机 `http://127.0.0.1:8799` 打开总览，可切换以下七个页面。
 
 | 页面 | 解决什么问题 |
 | --- | --- |
 | **总览**（`/`） | 查看运行项目、端口、模型账号、系统负载、磁盘和待处理提醒 |
 | **项目**（`/projects`） | 几十个本地项目，不知道该用哪条命令启动、端口被谁占了 |
 | **模型** | 多个平台的 API Key 散落在各处，模型能力、余额、可用性心里没数 |
+| **Agents**（`/agents`） | 查看 Agent 安装、配置、进程及关联项目，管理 Claude Code 与 CC Switch 共存方式 |
 | **工具** | Ollama / Claude Code / OpenClaw 装没装、能不能用、该用哪个模型 |
 | **资产**（`/assets`，`⌘4`） | 盘点本机全部可识别资产的磁盘占用、分类、来源与运行状态，支持筛选、标记、证据链、可回收建议、快照对比与导出 |
 | **关联**（`/resources`，`⌘5`） | 从项目查看运行时、依赖目录、进程和工具，也可反查关联项目 |
 
-[资源关联验收指南](TESTING-v1.4.md)
+[Agent 管理验收指南](TESTING-v1.5.md) · [资源关联验收指南](TESTING-v1.4.md)
+
+## Agent 管理
+
+使用 CC Switch 切换 Claude Code 供应商时，建议在 Agents 页手动开启「外部管理」。AI Hub 会暂停旧的全局绑定，禁止通过工具页或绑定接口写入、验证和恢复该配置。模式切换不会更改 Claude Code 配置或迁移密钥。切回「允许 AI Hub 管理」后，内部调用可再次使用旧绑定。若提示配置不同，先核对当前供应商，恢复备份可能覆盖后续修改。
 
 ## 全局搜索
 

@@ -16,6 +16,8 @@ def render(name):
     nav = nav.replace(f'class="nav-btn" href="{active}"',
                       f'class="nav-btn is-active" aria-current="page" href="{active}"')
     css = read("css") + (WEB / "search.css").read_text(encoding="utf-8")
+    if name in ("dashboard", "resources", "agents"):
+        css = (WEB / "rail.css").read_text(encoding="utf-8") + css
     script = (WEB / "search.js").read_text(encoding="utf-8") + "\n" + script
     return read("html").replace("{{nav}}", nav).replace("{{css}}", css).replace("{{js}}", script)
 
@@ -24,5 +26,6 @@ PROJECTS_PAGE = render("projects")
 MODELS_PAGE = render("models")
 TOOLS_PAGE = render("tools")
 ASSETS_PAGE = render("assets")
+AGENTS_PAGE = render("agents")
 RESOURCES_PAGE = render("resources")
 DASHBOARD_PAGE = render("dashboard")

@@ -73,8 +73,10 @@ from .models import (
     handle_model_test,
 )
 from .dashboard import overview, search_index
+from .agents import inventory, open_switch
+from .cli import set_management
 from .resources import resources, set_tool
-from .pages import RESOURCES_PAGE, DASHBOARD_PAGE, ASSETS_PAGE, MODELS_PAGE, PROJECTS_PAGE, TOOLS_PAGE
+from .pages import AGENTS_PAGE, RESOURCES_PAGE, DASHBOARD_PAGE, ASSETS_PAGE, MODELS_PAGE, PROJECTS_PAGE, TOOLS_PAGE
 from .projects import (
     collect_projects,
     handle_project_action,
@@ -179,6 +181,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html", "/dashboard", "/dashboard.html"):
             self._send(DASHBOARD_PAGE, "text/html; charset=utf-8")
+        elif path in ("/agents", "/agents.html"):
+            self._send(AGENTS_PAGE, "text/html; charset=utf-8")
+        elif path == "/api/agents":
+            self._json(inventory())
         elif path in ("/resources", "/resources.html"):
             self._send(RESOURCES_PAGE, "text/html; charset=utf-8")
         elif path == "/api/resources":
@@ -280,6 +286,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(handle_env_ignore(payload))
         elif self.path == "/api/env/auto-install":
             self._json(handle_env_auto_install(payload))
+        elif self.path == "/api/agents/management":
+            self._json(set_management(payload))
+        elif self.path == "/api/agents/open-switch":
+            self._json(open_switch())
         elif self.path == "/api/clis/bind":
             self._json(handle_cli_bind(payload))
         elif self.path == "/api/clis/restore":

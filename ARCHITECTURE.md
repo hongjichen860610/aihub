@@ -12,6 +12,12 @@
 | assets、accounting | 资产发现、索引、去重、分类汇总 |
 | cleanup、snapshots | 废纸篓操作、审计、历史对比 |
 
+## v1.5 Agent 管理
+
+`hub/agents.py` 提供检测目录及 `GET /api/agents`。页面可见时每分钟刷新。按常用应用目录、服务 PATH 和已知命令位置查找，通过应用元数据、版本路径或 npm 包信息推断版本，不执行候选命令。进程按 ps 的 comm 匹配，不返回命令参数。配置展示路径及修改时间。Claude Code 额外复用绑定差异和 shell 变量检查，只返回冲突字段名及来源。项目关联复用 linked_tools。
+
+`POST /api/agents/management` 在 CLI_LOCK 内保存 claude_management，沿用 SQLite 与 clis.json 镜像。缺省为 aihub，external 暂停绑定且保留备份。回退到 v1.4 时旧版会忽略此字段，原绑定可能重新生效，外部管理保护随之失效。`POST /api/agents/open-switch` 只打开检测到的 CC Switch.app，不接受用户指定路径。
+
 ## v1.4 资源关联
 
 GET /api/resources 在 hub/resources.py 汇总已登记项目。运行时按类型归类，声明与本机默认版本比较。依赖按常用子目录真实路径归并，大小来自索引。进程来源区分托管进程组和监听进程工作目录。页面不调用模型或执行项目命令。

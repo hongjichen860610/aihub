@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · Agents</title>
+<style>{{css}}</style>
+</head>
+<body>
+<header class="rail">
+  <div class="brand"><span class="mark"></span>AI Hub</div>
+  {{nav}}
+  <div class="rail-foot" id="updated"></div>
+</header>
+<main>
+  <div class="line"><h1>Agent 管理</h1><button id="reload">↻ 重新检测</button></div>
+  <p id="summary">正在读取本机应用信息…</p>
+  <section id="switch" data-id="cc-switch">
+    <div class="line"><h2>CC Switch</h2><button id="launch" disabled>打开 CC Switch ↗</button></div>
+    <p id="cc"></p>
+    <div class="line owner">
+      <div><strong>Claude Code 全局配置</strong><p id="hint"></p></div>
+      <button id="owner" disabled>检测中…</button>
+    </div>
+    <div id="warnings"></div>
+    <a href="/tools">查看工具与绑定 →</a>
+  </section>
+  <div class="line filters">
+    <div id="filters" aria-label="筛选安装状态">
+      <button data-show="all" aria-pressed="true">全部</button>
+      <button data-show="installed">已发现</button>
+      <button data-show="running">检测到进程</button>
+      <button data-show="missing">未找到</button>
+    </div>
+    <input id="query" type="search" aria-label="查找 Agent" placeholder="搜索名称、路径…">
+  </div>
+  <div id="cards"></div>
+  <p>版本来自应用或包元数据。进程按名称和应用路径匹配，脚本进程可能漏检。仅统计 CLI 文件大小，缓存与会话未计入。</p>
+  <div id="notice" role="status" hidden></div>
+</main>
+<script>{{js}}</script>
+</body>
+</html>

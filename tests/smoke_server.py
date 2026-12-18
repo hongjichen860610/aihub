@@ -1,6 +1,7 @@
 """Start an isolated copy of the application on an ephemeral loopback port."""
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ server.ALLOWED_HOSTS.add("127.0.0.1:%d" % http.server_port)
 storage.initialize()
 print(http.server_port)
 http.serve_forever()
-"""], cwd=root, stdout=subprocess.PIPE, text=True)
+"""], cwd=root, env=dict(os.environ, HOME=str(root)), stdout=subprocess.PIPE, text=True)
             try:
                 port = int(proc.stdout.readline())
 
@@ -47,12 +48,17 @@ http.serve_forever()
                     finally:
                         conn.close()
 
-                for name in ("projects", "models", "assets", "tools", "resources"):
+                for name in ("projects", "models", "assets", "tools", "resources", "agents"):
                     assert b"<!DOCTYPE html>" in call("/" + name)
                 assert b"<!DOCTYPE html>" in call("/")
                 binding = {"project": "demo", "tool": "ollama", "enabled": True}
                 if not iteration:
                     assert call("/api/resources/tool", binding)["ok"]
+                inventory = call("/api/agents")
+                assert inventory["external"] == bool(iteration)
+                assert next(a for a in inventory["agents"] if a["id"] == "ollama")["projects"][0]["id"] == "demo"
+                assert call("/api/agents/management", {"mode": "external"})["external"]
+                assert not call("/api/clis/restore", {"cli": "claude"})["ok"]
                 links = call("/api/resources")["projects"][0]["links"]
                 assert any(e["id"] == "tool:ollama" for e in links)
                 if iteration:
