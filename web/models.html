@@ -21,58 +21,62 @@
   </aside>
   <main class="main">
     <header class="topbar">
-      <h1>模型与密钥</h1>
+      <h1>供应商与模型</h1>
       <div class="summary" id="summary">加载中…</div>
       <div class="tools">
         <button class="btn" id="balanceBtn">刷新余额</button>
-        <button class="btn primary" id="addBtn">添加平台</button>
+        <button class="btn primary" id="addBtn">添加账号</button>
       </div>
     </header>
     <div class="page">
+      <div class="provider-filter">
+        <input type="search" id="findAccount" aria-label="搜索供应商、账号或模型" placeholder="搜索供应商、账号或模型">
+        <select id="kindFilter" aria-label="筛选账号类型"></select>
+        <select id="protocolFilter" aria-label="筛选协议"></select>
+      </div>
       <div class="panel" id="panel"><div class="table-wrap"><table>
         <thead><tr>
-          <th>平台</th><th>模型</th><th>额度</th><th>Key</th><th>有效期</th><th>状态</th><th></th>
+          <th>供应商 / 账号</th><th>模型</th><th>额度</th><th>Key</th><th>有效期</th><th>状态</th><th></th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table></div></div>
       <div class="empty" id="empty" hidden>
         <div class="empty-title">还没有记录任何平台</div>
-        <div class="empty-sub">添加平台后可以集中管理各家的模型、额度与密钥。额度既可以是免费额度，也可以是充值余额、代金券。密钥写入 macOS 钥匙串，models.json 只保存引用名和掩码。</div>
-        <div class="empty-actions"><button class="btn primary" id="emptyAdd">添加第一个平台</button></div>
+        <div class="empty-sub">添加账号后可以集中管理各家的模型、额度与密钥。额度既可以是免费额度，也可以是充值余额、代金券。密钥写入 macOS 钥匙串，models.json 只保存引用名和掩码。</div>
+        <div class="empty-actions"><button class="btn primary" id="emptyAdd">添加第一个账号</button></div>
       </div>
-      <div class="tip">密钥保存在 macOS 钥匙串（服务名 aihub.models.*），models.json 不落明文。余额查询在添加平台时配置：可选内置预设或自定义接口路径与字段。</div>
+      <div class="tip">密钥保存在 macOS 钥匙串（服务名 aihub.models.*），models.json 不落明文。余额查询在添加账号时配置：可选内置预设或自定义接口路径与字段。</div>
     </div>
   </main>
 </div>
 
 <div class="modal" id="editModal">
   <div class="sheet wide">
-    <div class="sheet-head"><h3 id="editTitle">添加平台</h3><button class="x" data-close="editModal">✕</button></div>
+    <div class="sheet-head"><h3 id="editTitle">添加账号</h3><button class="x" data-close="editModal">✕</button></div>
     <div class="sheet-body">
       <div class="field">
-        <label>平台模板</label>
+        <label>供应商模板</label>
         <select id="mTemplate"></select>
-        <div class="hint">选择后自动填好接口地址与额度单位，地址仍可手动修改。</div>
+        <div class="hint">应用模板会替换协议地址、额度单位与余额设置。</div>
       </div>
       <div class="f2">
-        <div class="field"><label>平台名称</label><input id="mVendor" placeholder="如 智谱 AI"></div>
-        <div class="field"><label>协议</label>
-          <select id="mProtocol">
-            <option value="openai">OpenAI 兼容</option>
-            <option value="anthropic">Anthropic 兼容</option>
-            <option value="custom">其他</option>
-          </select>
-        </div>
+        <div class="field"><label>供应商名称</label><input id="mVendor" placeholder="如 智谱 AI"></div>
+        <div class="field"><label for="mAlias">账号别名</label><input id="mAlias" maxlength="60" placeholder="如 个人、工作"></div>
       </div>
-      <div class="field"><label>Base URL</label><input id="mBaseUrl" placeholder="https://..."></div>
+      <div class="f2">
+        <div class="field"><label for="mKind">账号类型</label><select id="mKind"></select></div>
+        <div class="field"><label for="mProtocol">默认对话协议</label><select id="mProtocol"></select></div>
+      </div>
       <div class="field">
-        <div class="labrow">
-          <label>API Key</label>
-          <button class="btn subtle" id="testKeyBtn" type="button">测试连接</button>
-        </div>
+        <label for="mKey">API Key</label>
         <input id="mKey" type="password" autocomplete="off" placeholder="粘贴 key，写入钥匙串">
-        <div class="hint" id="keyHint">编辑时留空表示不修改已保存的 key。</div>
+        <div class="hint">留空保留原密钥。下方各协议共用此密钥，只填写可信的 HTTPS 地址。订阅可仅登记有效期。</div>
       </div>
+      <section class="endpoint-box">
+        <div class="labrow"><strong>协议地址</strong><select id="probeModel" aria-label="验证模型"></select></div>
+        <div class="hint">填写接口根地址，如 https://api.example.com/v1。拉取模型和查询余额使用默认协议地址。验证会发送一次短请求，可能计费。</div>
+        <div id="endpointRows"></div>
+      </section>
       <div class="field">
         <div class="labrow">
           <label>模型</label>
@@ -122,11 +126,15 @@
         </div>
         <div class="hint">路径相对 Base URL；字段支持 data.balance、balance_infos[0].total_balance。扣减字段用于「总额减已用」型接口。</div>
       </div>
+      <div class="field"><label for="mFloor">余额提醒值（按余额接口单位）</label>
+        <input id="mFloor" type="number" min="0" step="any" placeholder="0">
+        <div class="hint">按最近查询的余额提醒。额度用到 80% 或距离到期不超过 7 天也会提醒。</div>
+      </div>
       <div class="f2">
         <div class="field"><label>有效期至</label><input id="mExpire" type="date"></div>
         <div class="field"><label>备注</label><input id="mNote" placeholder="可选"></div>
       </div>
-      <label class="checkline"><input type="checkbox" id="mEnabled" checked> 启用该平台</label>
+      <label class="checkline"><input type="checkbox" id="mEnabled" checked> 启用该账号</label>
     </div>
     <div class="sheet-foot">
       <button class="btn" data-close="editModal">取消</button>

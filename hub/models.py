@@ -2,7 +2,9 @@ from . import safety
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request
-from urllib.request import urlopen
+from .protocols import PATHS, checked_base, generate, headers_for, open_api, api_root
+from datetime import date, timedelta
+import math
 import json
 import os
 import re
@@ -21,10 +23,10 @@ def set_secret(ref, value):
         code, out, err = run_cmd(["security", "add-generic-password", "-U",
                                   "-a", KEYCHAIN_ACCOUNT, "-s", ref, "-w", value], timeout=15)
         if code != 0:
-            return False, (err or out or "写入钥匙串失败")[:200]
+            return False, "请检查系统钥匙串权限"
         return True, ""
-    except Exception as exc:
-        return False, str(exc)[:200]
+    except Exception:
+        return False, "系统钥匙串不可用"
 
 
 def get_secret(ref):
@@ -52,7 +54,7 @@ def mask_key(value):
     if not v:
         return ""
     if len(v) <= 8:
-        return v[:2] + "****"
+        return "****"
     return v[:4] + "****" + v[-4:]
 
 
@@ -75,7 +77,8 @@ def save_models(accounts):
 
 def to_num(value):
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else 0.0
     except (TypeError, ValueError):
         return 0.0
 
@@ -126,28 +129,59 @@ def clean_caps(raw):
     }
 
 
-def account_status(a):
+KINDS = ("unknown", "official", "relay", "coding", "subscription")
+
+
+def account_label(account):
+    vendor = account.get("vendor") or "未命名平台"
+    name = account.get("alias")
+    return f"{vendor} · {name}" if name else vendor
+
+
+def endpoints(account):
+    result = dict(account.get("endpoints") or {})
+    if account.get("anthropic_base_url"):
+        result.setdefault("anthropic", account["anthropic_base_url"])
+    if account.get("base_url"):
+        result[account.get("protocol") or "openai"] = account["base_url"]
+    return result
+
+
+def account_alerts(a):
     if a.get("enabled") is False:
-        return "off"
+        return {}
+    alerts = {}
     expire_at = str(a.get("expire_at") or "")
-    if expire_at and expire_at < time.strftime("%Y-%m-%d"):
-        return "expired"
+    today = date.today()
+    if expire_at and expire_at < today.isoformat():
+        alerts["expired"] = "账号已过期"
     quota = a.get("quota") or {}
-    limit = to_num(quota.get("limit"))
-    used = to_num(quota.get("used"))
+    limit, used = to_num(quota.get("limit")), to_num(quota.get("used"))
     if limit > 0 and used >= limit:
-        return "empty"
-    if limit > 0 and used >= limit * 0.8:
-        return "low"
-    return "ok"
+        alerts["empty"] = "额度已用完"
+    elif limit > 0 and used >= limit * 0.8:
+        alerts["low"] = "额度使用 ≥ 80%"
+    if a.get("balance") is not None and to_num(a["balance"]) <= to_num(a.get("balance_floor")):
+        alerts["balance"] = "最近余额低于或等于提醒值"
+    if today.isoformat() <= expire_at <= (today + timedelta(days=7)).isoformat():
+        alerts["soon"] = "7 天内到期"
+    return alerts
+
+
+def account_status(a):
+    return "off" if a.get("enabled") is False else next(iter(account_alerts(a)), "ok")
 
 
 def public_account(a):
     out = dict(a)
     out.pop("key", None)
+    out.pop("key_revision", None)
     cfg = resolve_balance_cfg(a)
     out["status"] = account_status(a)
-    out["key_set"] = bool(a.get("key_hint"))
+    out["alerts"] = account_alerts(a)
+    out["kind"] = a.get("kind") or "unknown"
+    out["endpoints"] = endpoints(a)
+    out["key_set"] = bool(a.get("key_ref") and a.get("key_hint") not in (None, "", "未配置"))
     out["balance_cfg"] = cfg
     out["balance_supported"] = bool(cfg)
     return out
@@ -158,14 +192,45 @@ def handle_model_save(payload):
     accounts = load_models()
     acc_id = str(payload.get("id") or "").strip()
     account = next((a for a in accounts if a["id"] == acc_id), None) if acc_id else None
+    if acc_id and account is None:
+        return {"ok": False, "message": "账号不存在，请刷新"}
     if account is None:
         acc_id = "acc-" + uuid.uuid4().hex[:8]
         account = {"id": acc_id}
         accounts.append(account)
 
+    protocol = str(payload.get("protocol") or account.get("protocol") or "openai")
+    kind = payload.get("kind", account.get("kind", "unknown"))
+    raw = payload.get("endpoints", endpoints(account))
+    if protocol not in (*PATHS, "custom") or kind not in KINDS or not isinstance(raw, dict):
+        return {"ok": False, "message": "账号类型或协议无效"}
+    try:
+        bases = {k: checked_base(v) for k, v in raw.items() if k in PATHS and v}
+        new_base = checked_base(payload.get("base_url", bases.get(protocol)))
+        if new_base:
+            bases[protocol] = new_base
+        else:
+            bases.pop(protocol, None)
+    except ValueError:
+        return {"ok": False, "message": "请填写有效 HTTP(S) 根地址，不含账号、参数、片段或末尾请求路径"}
+    if bases and not new_base:
+        return {"ok": False, "message": "请为默认协议填写地址"}
+    alias = str(payload.get("alias", account.get("alias", "")) or "").strip()[:60]
+    vendor = str(payload.get("vendor") or "").strip() or "未命名平台"
+    if any(a["id"] != acc_id and a.get("vendor") == vendor and (a.get("alias") or "") == alias
+           for a in accounts) and (account.get("vendor"), account.get("alias") or "") != (vendor, alias):
+        return {"ok": False, "message": "同一供应商已有同名账号，请填写不同的账号别名"}
+    old_bases = endpoints(account)
+    old_cfg = resolve_balance_cfg(account)
+    raw_cfg = payload.get("balance_cfg")
+    if isinstance(raw_cfg, dict) and not str(raw_cfg.get("path") or "").startswith("/"):
+        return {"ok": False, "message": "余额路径需以 / 开头"}
     ref = account.get("key_ref") or ("aihub.models." + acc_id)
     new_key = str(payload.get("key") or "").strip()
-    if new_key and "****" not in new_key:
+    changed_key = bool(new_key and "****" not in new_key)
+    if changed_key:
+        # Distinguish key rotations even when the displayed masks are identical.
+        account["key_revision"] = uuid.uuid4().hex
         ok, err = set_secret(ref, new_key)
         if not ok:
             return {"ok": False, "message": "写入钥匙串失败：%s" % err}
@@ -176,9 +241,6 @@ def handle_model_save(payload):
 
     quota = payload.get("quota") or {}
     old_base = str(account.get("base_url") or "")
-    new_base = str(payload.get("base_url") or "").strip()
-    old_cfg = resolve_balance_cfg(account)
-    raw_cfg = payload.get("balance_cfg")
     if isinstance(raw_cfg, dict) and str(raw_cfg.get("path") or "").strip() and str(raw_cfg.get("field") or "").strip():
         new_cfg = {
             "base": "origin" if raw_cfg.get("base") == "origin" else "root",
@@ -190,7 +252,7 @@ def handle_model_save(payload):
     else:
         new_cfg = None
     account["balance_cfg"] = new_cfg
-    if (old_base and old_base != new_base) or old_cfg != new_cfg:
+    if changed_key or old_base != new_base or old_cfg != new_cfg:
         account.pop("balance", None)
         account.pop("balance_unit", None)
         account.pop("balance_at", None)
@@ -206,10 +268,15 @@ def handle_model_save(payload):
         if caps:
             m["caps"] = caps
 
+    checks = account.get("checks") or {}
+    ids = {m["model_id"] for m in models}
+    account.pop("anthropic_base_url", None)
     account.update({
-        "vendor": str(payload.get("vendor") or "").strip() or "未命名平台",
-        "base_url": str(payload.get("base_url") or "").strip(),
-        "protocol": str(payload.get("protocol") or "openai").strip() or "openai",
+        "vendor": vendor, "alias": alias, "kind": kind,
+        "base_url": new_base, "protocol": protocol, "endpoints": bases,
+        "balance_floor": max(0, to_num(payload.get("balance_floor", account.get("balance_floor")))),
+        "checks": {k: v for k, v in checks.items() if not changed_key and k in bases
+                   and old_bases.get(k) == bases[k] and v.get("model") in ids},
         "models": models,
         "quota": {
             "limit": to_num(quota.get("limit")),
@@ -261,39 +328,28 @@ def handle_model_fetch(payload):
     protocol = str(payload.get("protocol") or "").strip()
     key = str(payload.get("key") or "").strip()
 
-    if acc_id and (not key or not base_url):
+    if acc_id:
         target = next((a for a in load_models() if a["id"] == acc_id), None)
         if target:
-            key = key or get_secret(target.get("key_ref") or "")
-            base_url = base_url or str(target.get("base_url") or "").rstrip("/")
             protocol = protocol or target.get("protocol") or "openai"
+            saved = endpoints(target).get(protocol, "").rstrip("/")
+            base_url = base_url or saved
+            if not key and base_url != saved:
+                return {"ok": False, "message": "地址已修改，请保存后再获取"}
+            key = key or get_secret(target.get("key_ref") or "")
     if not base_url:
         return {"ok": False, "message": "请先填写 Base URL"}
     if not key:
         return {"ok": False, "message": "请先填写 API Key"}
 
-    headers = {"Accept": "application/json"}
-    if protocol == "anthropic":
-        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
-    else:
-        headers["Authorization"] = "Bearer " + key
-
     try:
-        req = Request(base_url + "/models", headers=headers)
-        with urlopen(req, timeout=20) as resp:
+        req = Request(api_root(base_url, protocol) + "/models", headers=headers_for(protocol, key))
+        with open_api(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
     except HTTPError as exc:
-        try:
-            detail = exc.read().decode("utf-8", "replace")[:160]
-        except Exception:
-            detail = ""
-        if exc.code in (401, 403):
-            return {"ok": False, "message": "Key 无效或无权限（HTTP %d）" % exc.code}
-        if exc.code == 404:
-            return {"ok": False, "message": "该平台没有 /models 接口，请手动填写"}
-        return {"ok": False, "message": "请求失败：HTTP %d %s" % (exc.code, detail)}
-    except Exception as exc:
-        return {"ok": False, "message": "无法连接：%s" % str(exc)[:140]}
+        return {"ok": False, "message": "无法获取模型列表，HTTP %d，请检查权限或手动填写" % exc.code}
+    except Exception:
+        return {"ok": False, "message": "地址无效、连接失败或模型列表格式异常"}
 
     items = data.get("data") if isinstance(data, dict) else data
     if not isinstance(items, list) and isinstance(data, dict):
@@ -305,7 +361,7 @@ def handle_model_fetch(payload):
         else:
             mid = item
         mid = str(mid or "").strip()
-        if mid and mid not in ids:
+        if mid and key not in mid and mid not in ids:
             ids.append(mid)
     if not ids:
         return {"ok": False, "message": "接口未返回模型列表，请手动填写"}
@@ -319,7 +375,7 @@ def _http_json(url, key, protocol="openai"):
     else:
         headers["Authorization"] = "Bearer " + key
     req = Request(url, headers=headers)
-    with urlopen(req, timeout=15) as resp:
+    with open_api(req, timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
@@ -384,6 +440,8 @@ def query_balance(base_url, key, cfg):
     if cfg.get("field2"):
         used = pick_path(data, cfg.get("field2"))
         value = value - float(used or 0)
+    if not math.isfinite(value):
+        raise ValueError("无效余额")
     return value, cfg.get("unit") or "元"
 
 
@@ -394,8 +452,8 @@ def handle_model_balance(payload):
     if not account:
         return {"ok": False, "message": "记录不存在"}
     cfg = resolve_balance_cfg(account)
-    if not cfg:
-        return {"ok": False, "message": "该平台未配置余额接口"}
+    if not cfg or not account.get("base_url") or not str(cfg.get("path") or "").startswith("/"):
+        return {"ok": False, "message": "请配置有效的余额接口"}
     key = get_secret(account.get("key_ref") or "")
     if not key:
         return {"ok": False, "message": "钥匙串中没有该 key"}
@@ -409,10 +467,10 @@ def handle_model_balance(payload):
         if exc.code == 404:
             return {"ok": False, "message": "该平台余额接口不可用（HTTP 404）"}
         return {"ok": False, "message": "查询失败：HTTP %d" % exc.code}
-    except ValueError as exc:
-        return {"ok": False, "message": "解析失败：%s" % str(exc)[:120]}
-    except Exception as exc:
-        return {"ok": False, "message": "无法连接：%s" % str(exc)[:120]}
+    except ValueError:
+        return {"ok": False, "message": "无法解析余额，请核对字段"}
+    except Exception:
+        return {"ok": False, "message": "无法连接余额接口"}
 
     with safety.config_lock:
         accounts = load_models()
@@ -430,75 +488,60 @@ def handle_model_balance(payload):
 
 
 def handle_model_test(payload):
-    """用 /models 或最小对话请求验证 key 是否可用。"""
-    acc_id = str(payload.get("id") or "").strip()
-    account = next((a for a in load_models() if a["id"] == acc_id), None) if acc_id else None
-    base_url = str(payload.get("base_url") or "").strip().rstrip("/")
-    protocol = str(payload.get("protocol") or "").strip()
+    """Probe one protocol. Only persist checks for a saved endpoint/key/model."""
+    aid = payload.get("id")
+    account = next((a for a in load_models() if a["id"] == aid), {}) if aid else {}
+    protocol = payload.get("protocol") or account.get("protocol") or "openai"
+    if payload.get("probe") is not True:
+        result = handle_model_fetch(payload)
+        if result.get("ok"):
+            return {"ok": True, "message": "可获取模型列表，尚未验证对话协议"}
+        return result
+    if not isinstance(protocol, str) or protocol not in PATHS:
+        return {"ok": False, "message": "请选择支持验证的协议"}
+    saved = endpoints(account).get(protocol, "").rstrip("/")
+    base = str(payload.get("base_url", saved) or "").strip().rstrip("/")
+    models = clean_models(payload.get("models") if "models" in payload else account.get("models"))
+    if not base or not models:
+        return {"ok": False, "message": "请填写协议地址和模型 ID"}
     key = str(payload.get("key") or "").strip()
-    models = clean_models(payload.get("models"))
-    if account:
-        base_url = base_url or str(account.get("base_url") or "").rstrip("/")
-        protocol = protocol or account.get("protocol") or "openai"
-        models = models or account.get("models") or []
-        key = key or get_secret(account.get("key_ref") or "")
-    if not base_url:
-        return {"ok": False, "message": "请先填写 Base URL"}
-    if not key:
-        return {"ok": False, "message": "请先填写 API Key"}
-    protocol = protocol or "openai"
-
-    headers = {"Accept": "application/json"}
-    if protocol == "anthropic":
-        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
-    else:
-        headers["Authorization"] = "Bearer " + key
-
-    started = time.time()
-    try:
-        with urlopen(Request(base_url + "/models", headers=headers), timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
-        items = data.get("data") if isinstance(data, dict) else data
-        if not isinstance(items, list):
-            items = data.get("models") if isinstance(data, dict) else []
-        count = len(items or [])
-        ms = int((time.time() - started) * 1000)
-        return {"ok": True, "latency": ms,
-                "message": "Key 可用" + ("，返回 %d 个模型" % count if count else "")}
-    except HTTPError as exc:
-        if exc.code in (401, 403):
-            return {"ok": False, "message": "Key 无效或无权限（HTTP %d）" % exc.code}
-        if exc.code != 404:
-            return {"ok": False, "message": "接口返回异常（HTTP %d）" % exc.code}
-    except Exception as exc:
-        return {"ok": False, "message": "无法连接：%s" % str(exc)[:120]}
-
-    if not models:
-        return {"ok": False, "message": "该平台没有 /models 接口，请先填一个模型再测试"}
     model = models[0]["model_id"]
-    body = {"model": model, "max_tokens": 1,
-            "messages": [{"role": "user", "content": "ping"}]}
-    path = "/messages" if protocol == "anthropic" else "/chat/completions"
-    req = Request(base_url + path, data=json.dumps(body).encode(),
-                  headers=dict(headers, **{"Content-Type": "application/json"}))
+    persist = not key and base == saved and model in {m["model_id"] for m in clean_models(account.get("models"))}
+    if not key:
+        if account.get("enabled") is False:
+            return {"ok": False, "message": "请先启用该账号"}
+        if base != saved:
+            return {"ok": False, "message": "地址已修改，请保存后再验证"}
+        key = get_secret(account.get("key_ref") or "")
+    if not key:
+        return {"ok": False, "message": "请先配置 API Key"}
+    started = time.monotonic()
+    ok = False
     try:
-        with urlopen(req, timeout=25) as resp:
-            resp.read()
-        ms = int((time.time() - started) * 1000)
-        return {"ok": True, "latency": ms, "message": "Key 可用（模型 %s）" % model}
+        text = generate(base, protocol, key, model, [{"role": "user", "content": "Reply OK"}], 25, probe=True)
+        ok = bool(text)
+        message = "验证通过" if ok else "未返回该协议的文本内容"
     except HTTPError as exc:
-        if exc.code in (401, 403):
-            return {"ok": False, "message": "Key 无效或无权限（HTTP %d）" % exc.code}
-        if exc.code in (400, 404, 422):
-            return {"ok": False, "message": "Key 可能有效，但模型 %s 不可用（HTTP %d）" % (model, exc.code)}
-        return {"ok": False, "message": "测试失败（HTTP %d）" % exc.code}
-    except Exception as exc:
-        return {"ok": False, "message": "无法连接：%s" % str(exc)[:120]}
+        reason = {401: "密钥无效", 403: "无权限", 404: "地址或模型不存在", 429: "限流或额度不足"}
+        message = "%s（HTTP %d）" % (reason.get(exc.code, "请求失败"), exc.code)
+    except Exception:
+        message = "无法连接或响应格式异常"
+    result = dict(ok=ok, model=model, message=message, latency=int((time.monotonic()-started)*1000),
+                  at=time.strftime("%Y-%m-%d %H:%M"))
+    if persist:
+        with safety.config_lock:
+            accounts = load_models()
+            latest = next((a for a in accounts if a["id"] == aid), None)
+            if latest != account:
+                return {"ok": False, "message": "账号已变化，请刷新后重新验证"}
+            latest.setdefault("checks", {})[protocol] = result
+            save_models(accounts)
+    return dict(result, persisted=persist)
 
 
 def collect_models():
     accounts = load_models()
-    accounts.sort(key=lambda a: (a.get("enabled") is False, a.get("vendor") or ""))
+    accounts.sort(key=lambda a: (a.get("enabled") is False, a.get("vendor") or "", a.get("alias") or ""))
     return {
         "accounts": [public_account(a) for a in accounts],
         "keychain": os.path.exists("/usr/bin/security") or os.path.exists("/bin/security"),
@@ -513,14 +556,12 @@ ANTHROPIC_ENDPOINTS = {
 
 def anthropic_base(account):
     """取该账号可用于 Claude Code 的 Anthropic 兼容地址，不支持返回空。"""
-    explicit = str(account.get("anthropic_base_url") or "").strip()
+    explicit = endpoints(account).get("anthropic")
     if explicit:
-        return explicit.rstrip("/")
-    if str(account.get("protocol") or "") == "anthropic":
-        return str(account.get("base_url") or "").strip().rstrip("/")
+        return explicit.rstrip("/").removesuffix("/v1")
     base = str(account.get("base_url") or "").strip()
     for host, url in ANTHROPIC_ENDPOINTS.items():
-        if host in base:
+        if urlparse(base).hostname in (host, "api." + host, "open." + host):
             return url
     return ""
 
@@ -542,7 +583,7 @@ def claude_models_payload():
                 continue
             models.append({
                 "account": a["id"],
-                "vendor": a.get("vendor") or "未命名平台",
+                "vendor": account_label(a),
                 "model": mid,
                 "label": str(m.get("name") or mid).strip(),
             })
@@ -554,7 +595,7 @@ def claude_account_env(account_id):
     acc = next((a for a in load_models() if a.get("id") == account_id), None)
     if not acc:
         return None, "模型账号不存在：%s" % account_id
-    vendor = acc.get("vendor") or "该平台"
+    vendor = account_label(acc)
     base = anthropic_base(acc)
     if not base:
         return None, "%s 不支持 Anthropic 协议，无法用于 Claude Code" % vendor

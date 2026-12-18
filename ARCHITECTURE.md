@@ -12,6 +12,12 @@
 | assets、accounting | 资产发现、索引、去重、分类汇总 |
 | cleanup、snapshots | 废纸篓操作、审计、历史对比 |
 
+## v1.5.1 供应商与协议
+
+沿用 models.json 镜像及账号 ID。alias 和 kind 用于区分同一 vendor 下的账号，endpoints 按协议保存根地址。protocol 及 base_url 保留默认协议与地址，旧数据在读取时映射，只有保存才写入扩展字段。回退到 v1.5.0 前请切回旧版支持的协议，旧版不识别 Responses、别名及附加端点。
+
+hub/protocols.py 统一构造对话及验证请求，禁止带密钥跟随重定向。POST /api/models/test 仅在 probe 为 true 时实际生成文本，否则只查询模型列表。checks 按协议保留最近一次已保存配置的验证摘要。网络调用结束后加锁复核账号和密钥修订号，避免覆盖并发编辑。总览与列表共用 account_alerts，不在轮询时验证或查询余额。
+
 ## v1.5 Agent 管理
 
 `hub/agents.py` 提供检测目录及 `GET /api/agents`。页面可见时每分钟刷新。按常用应用目录、服务 PATH 和已知命令位置查找，通过应用元数据、版本路径或 npm 包信息推断版本，不执行候选命令。进程按 ps 的 comm 匹配，不返回命令参数。配置展示路径及修改时间。Claude Code 额外复用绑定差异和 shell 变量检查，只返回冲突字段名及来源。项目关联复用 linked_tools。

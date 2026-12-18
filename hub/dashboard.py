@@ -8,7 +8,7 @@ from . import __version__, status_cache
 from .agents import CATALOG, SWITCH
 from .assets import assets_payload
 from .core import BASE_DIR
-from .models import account_status, clean_models, load_models
+from .models import account_alerts, account_label, account_status, clean_models, load_models
 from .projects import collect_projects
 from .tools import AI_TOOLS, load_custom_tools
 
@@ -31,11 +31,9 @@ def overview():
         projects.append({**{k: p[k] for k in ("name", "running", "managed", "ports", "cpu", "mem")},
                          "url": url})
     projects.sort(key=lambda p: (not p["running"], -p["mem"], p["name"]))
-    warnings = {"expired": "账号已过期", "low": "额度使用 ≥ 80%", "empty": "额度已用完"}
     for a in accounts:
-        status = account_status(a)
-        if status in warnings:
-            issues.append([a.get("vendor") or "模型账号", warnings[status], link("models", id=a["id"])])
+        for reason in account_alerts(a).values():
+            issues.append([account_label(a), reason, link("models", id=a["id"])])
     summary = index["summary"]
     if not index["updated"] or summary.get("legacy"):
         issues.append(["资产索引", "请重新扫描", "/assets"])
@@ -66,7 +64,7 @@ def search_index():
         add("端口", ":" + str(l["port"]), f'{l["command"]} · PID {l["pid"]} {l["project"]}',
             link("projects", port=l["port"], pid=l["pid"]))
     for a in load_models():
-        vendor = a.get("vendor") or "模型账号"
+        vendor = account_label(a)
         url = link("models", id=a["id"])
         add("账号", vendor, a.get("protocol", ""), url)
         for m in clean_models(a.get("models")):

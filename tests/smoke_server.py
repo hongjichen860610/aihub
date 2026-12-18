@@ -54,6 +54,13 @@ http.serve_forever()
                 binding = {"project": "demo", "tool": "ollama", "enabled": True}
                 if not iteration:
                     assert call("/api/resources/tool", binding)["ok"]
+                if not iteration:
+                    assert call("/api/models/save", {"vendor": "Example", "alias": "Demo", "kind": "relay",
+                               "base_url": "https://test.example/v1", "protocol": "responses",
+                               "endpoints": {"openai": "https://test.example/v1"}})["ok"]
+                account = call("/api/models")["accounts"][0]
+                assert account["kind"] == "relay" and set(account["endpoints"]) == {"responses", "openai"}
+                assert not account["key_set"]
                 inventory = call("/api/agents")
                 assert inventory["external"] == bool(iteration)
                 assert next(a for a in inventory["agents"] if a["id"] == "ollama")["projects"][0]["id"] == "demo"

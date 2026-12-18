@@ -4,6 +4,12 @@
     "key_ref": "aihub.models.acc-example01",
     "key_hint": "",
     "vendor": "OpenAI",
+    "kind": "official",
+    "alias": "个人",
+    "endpoints": {
+      "openai": "https://api.openai.com/v1",
+      "responses": "https://api.openai.com/v1"
+    },
     "base_url": "https://api.openai.com/v1",
     "protocol": "openai",
     "models": [
@@ -26,6 +32,7 @@
     "key_ref": "aihub.models.acc-example02",
     "key_hint": "",
     "vendor": "Anthropic",
+    "kind": "official",
     "base_url": "https://api.anthropic.com",
     "protocol": "anthropic",
     "models": [

@@ -183,7 +183,7 @@ function httpRows(){
     return '<div class="row">' +
       '<span class="dot on"></span>' +
       '<span class="name">' + esc(a.vendor) + "</span>" +
-      '<span class="tag">' + (a.protocol === "anthropic" ? "Anthropic" : "OpenAI") + "</span>" +
+      '<span class="tag">' + (a.protocol === "anthropic" ? "Anthropic" : a.protocol === "responses" ? "Responses" : "OpenAI") + "</span>" +
       '<span class="tag">仅上下文</span>' +
       '<span class="detail" title="' + esc(names) + '">' + esc(names) + "</span>" +
       '<span class="spacer"></span>' +

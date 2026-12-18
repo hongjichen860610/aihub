@@ -41,7 +41,9 @@ function syncBalFields(){
 }
 
 const STATUS = {
-  ok:      { label:"可用",     cls:"ok" },
+  soon:    { label:"即将到期", cls:"low" },
+  balance: { label:"余额不足", cls:"low" },
+  ok:      { label:"正常",     cls:"ok" },
   low:     { label:"额度紧张", cls:"low" },
   empty:   { label:"已用尽",   cls:"empty" },
   expired: { label:"已过期",   cls:"expired" },
@@ -86,9 +88,55 @@ async function collectPage(){
   }
 }
 
+const kinds={unknown:"未分类",official:"官方 API",relay:"中转平台",coding:"Coding Plan",subscription:"订阅"};
+const protocols={openai:"Chat Completions",responses:"Responses",anthropic:"Anthropic Messages",custom:"其他（兼容旧版）"};
+const optionsOf = obj => Object.entries(obj).map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join("");
+const matchesStatus=(a,k)=>k==="all" || a.status===k || Object.hasOwnProperty.call(a.alerts||{},k);
+const accountName=a=>[a.vendor,a.alias].filter(Boolean).join(" · ");
+const endpoint=k=>$("#base-"+k).value.trim().replace(/\/+$/,"");
+const defaultBase=()=>endpoint($("#mProtocol").value);
+const endpointValues=()=>Object.fromEntries(Object.keys(protocols).filter(k=>endpoint(k)).map(k=>[k,endpoint(k)]));
+function checkText(c){
+  return c ? [c.message,c.model,c.latency+" ms",c.at].join(" · ") : "未验证";
+}
+function resetCheck(k){
+  const out=$("#check-"+k);
+  if(!out) return;
+  const unchanged=!$("#mKey").value && endpoint(k)===editing?.endpoints?.[k]?.replace(/\/+$/,"");
+  const c=unchanged && editing?.checks?.[k];
+  out.className="hint "+(c ? c.ok?"ok":"err" : "");
+  out.textContent=checkText(c);
+}
+function renderEndpoints(a){
+  $("#endpointRows").innerHTML=Object.entries(protocols).map(([k,name])=>
+    '<div class="field" id="endpoint-'+k+'"><label for="base-'+k+'">'+name+'</label><div class="endpoint-line">'+
+    '<input type="url" id="base-'+k+'" placeholder="https://…" value="'+esc(a?.endpoints?.[k])+'">'+
+    (k==="custom"?"":'<button class="btn" type="button" data-probe="'+k+'">验证</button>')+
+    '</div><div class="hint" role="status" id="check-'+k+'"></div></div>').join("");
+  Object.keys(protocols).forEach(k=>{
+    $("#base-"+k).oninput=()=>resetCheck(k);
+    resetCheck(k);
+  });
+  document.querySelectorAll("[data-probe]").forEach(btn=>btn.onclick=()=>testProtocol(btn.dataset.probe,btn));
+  syncDefault();
+}
+function syncDefault(){
+  const p=$("#mProtocol").value;
+  $("#endpoint-custom").hidden=p!=="custom";
+  if(p!=="custom") $("#base-custom").value="";
+  Object.keys(protocols).forEach(k=>$("#endpoint-"+k).classList.toggle("primary-endpoint",p===k));
+}
+function protocolBadges(a){
+  return Object.keys(a.endpoints||{}).map(k=>{
+    const c=a.checks?.[k];
+    return '<div class="probe-result '+(c?c.ok?"passed":"failed":"")+'" title="'+esc(checkText(c))+'">'+
+      esc(protocols[k]||k)+(a.protocol===k?" · 默认":"")+" · "+(c?c.ok?"通过":"失败":"未验证")+"</div>";
+  }).join("");
+}
+
 function renderFilters(){
-  const count = st => accounts.filter(a => st === "all" || a.status === st).length;
-  const items = [["all","全部"],["ok","可用"],["low","额度紧张"],["empty","已用尽"],["expired","已过期"],["off","已停用"]];
+  const count = st => accounts.filter(a => matchesStatus(a,st)).length;
+  const items = [["all","全部"],...Object.entries(STATUS).map(([k,s])=>[k,s.label])];
   $("#filters").innerHTML = items.map(([k, label]) =>
     '<div class="row ' + (filter === k ? "on" : "") + '" data-f="' + k + '">' +
       '<span class="dot"></span><span class="n">' + label + '</span><span class="m">' + count(k) + '</span></div>'
@@ -140,7 +188,7 @@ const MODEL_LIMIT = 3;
 const expandedChips = new Set();
 
 function row(a){
-  const st = STATUS[a.status] || STATUS.ok;
+
   const models = a.models || [];
   const open = expandedChips.has(a.id);
   const visible = open ? models : models.slice(0, MODEL_LIMIT);
@@ -152,13 +200,14 @@ function row(a){
         : "")
     : '<span class="faint">未填写</span>';
   return '<tr data-id="' + esc(a.id) + '">' +
-    '<td><div class="vendor">' + esc(a.vendor) + '<span class="proto">' + esc(a.protocol || "openai") + '</span></div>' +
-      '<div class="url" title="' + esc(a.base_url || "") + '">' + esc(a.base_url || "未填写地址") + '</div></td>' +
+    '<td><div class="vendor">' + esc(accountName(a)) + '<span class="proto">' + esc(kinds[a.kind]) + '</span></div>' +
+      '<div class="url" title="' + esc(a.base_url || "") + '">' + esc(a.base_url || "未填写地址") + '</div>' + protocolBadges(a) + '</td>' +
     '<td><div class="chips">' + chips + '</div></td>' +
     '<td>' + quotaCell(a) + '</td>' +
     '<td><span class="mono">' + esc(a.key_hint || "未配置") + '</span></td>' +
     '<td class="mono muted">' + (a.expire_at ? esc(a.expire_at) : "长期") + '</td>' +
-    '<td><span class="st ' + st.cls + '"><span class="d"></span>' + st.label + '</span></td>' +
+    '<td>'+[a.status,...Object.keys(a.alerts||{}).filter(k=>k!==a.status)].map(k=>
+      '<div class="st '+STATUS[k].cls+'" title="'+esc(a.alerts?.[k])+'"><span class="d"></span>'+STATUS[k].label+'</div>').join("<br>")+'</td>' +
     '<td><div class="ops">' +
       '<button class="btn subtle" data-act="copy" data-id="' + esc(a.id) + '">复制 Key</button>' +
       '<button class="btn subtle" data-act="edit" data-id="' + esc(a.id) + '">编辑</button>' +
@@ -167,11 +216,13 @@ function row(a){
 }
 
 function render(){
-  const list = filter === "all" ? accounts : accounts.filter(a => a.status === filter);
+  const q=$("#findAccount").value.trim().toLowerCase(), kind=$("#kindFilter").value, proto=$("#protocolFilter").value;
+  const list=accounts.filter(a=>matchesStatus(a,filter) && (!kind||a.kind===kind) && (!proto||a.endpoints?.[proto]) &&
+    [accountName(a),...(a.models||[]).flatMap(m=>[m.model_id,m.name])].join(" ").toLowerCase().includes(q));
   const modelCount = accounts.reduce((n, a) => n + (a.models || []).length, 0);
-  const warn = accounts.filter(a => a.status === "expired" || a.status === "empty").length;
+  const warn = accounts.filter(a => Object.keys(a.alerts||{}).length).length;
   $("#summary").textContent = accounts.length
-    ? accounts.length + " 个平台 · " + modelCount + " 个模型" + (warn ? " · " + warn + " 个需处理" : "")
+    ? new Set(accounts.map(a=>a.vendor)).size + " 家供应商 · " + accounts.length + " 个账号 · " + modelCount + " 个模型" + (warn ? " · " + warn + " 个需处理" : "")
     : "暂无记录";
   $("#empty").hidden = accounts.length > 0;
   $("#panel").hidden = accounts.length === 0 || list.length === 0;
@@ -252,6 +303,9 @@ function renderCaps(skipCollect){
   const box = $("#capsBox");
   if (!skipCollect && box.querySelector(".caps-row")) collectCaps();
   const rows = parseModelRows($("#mModels").value);
+  const select=$("#probeModel"), prev=select.value;
+  select.innerHTML=rows.length?rows.map(m=>'<option value="'+esc(m.model_id)+'">'+esc(m.model_id)+'</option>').join(""):'<option value="">请先填写模型</option>';
+  if(rows.some(m=>m.model_id===prev)) select.value=prev;
   if (!rows.length){
     box.innerHTML = '<div class="caps-empty">先填写上面的模型列表</div>';
     return;
@@ -298,13 +352,14 @@ function applyGuessCaps(){
 }
 
 async function fetchForModal(){
+  if(!defaultBase()){toast("请先填写默认协议地址");return;}
   const btn = $("#fetchBtn");
   btn.disabled = true;
   btn.textContent = "获取中…";
   try{
     const r = await api("/api/models/fetch", {
       id: editing ? editing.id : "",
-      base_url: $("#mBaseUrl").value.trim(),
+      base_url: defaultBase(),
       protocol: $("#mProtocol").value,
       key: $("#mKey").value.trim()
     });
@@ -320,38 +375,33 @@ async function fetchForModal(){
   }
 }
 
-async function testKey(){
-  const btn = $("#testKeyBtn"), hint = $("#keyHint");
-  btn.disabled = true;
-  btn.textContent = "测试中…";
+async function testProtocol(k,btn){
+  const out=$("#check-"+k), model=$("#probeModel").value, base=endpoint(k);
+  if(!model||!base){toast("请先填写协议地址与模型 ID");return;}
+  if(!confirm("向 "+base+" 发送 "+protocols[k]+" 验证请求？模型为 "+model+"，可能产生费用。")) return;
+  btn.disabled=true;
+  const key=$("#mKey").value.trim();
+  out.textContent="验证中…";
   try{
-    const r = await api("/api/models/test", {
-      id: editing ? editing.id : "",
-      base_url: $("#mBaseUrl").value.trim(),
-      protocol: $("#mProtocol").value,
-      key: $("#mKey").value.trim(),
-      models: $("#mModels").value
-    });
-    hint.className = "hint " + (r.ok ? "ok" : "err");
-    hint.textContent = (r.ok ? "✓ " : "✕ ") + r.message + (r.latency ? " · " + r.latency + "ms" : "");
-  }catch(err){
-    hint.className = "hint err";
-    hint.textContent = "✕ 测试失败：" + err.message;
-  }finally{
-    btn.disabled = false;
-    btn.textContent = "测试连接";
-  }
+    const r=await api("/api/models/test",{probe:true,id:editing?.id||"",base_url:base,protocol:k,key,models:[{model_id:model}]});
+    if(r.persisted) refresh();
+    if(!out.isConnected || endpoint(k)!==base || $("#mKey").value.trim()!==key) return;
+    out.className="hint "+(r.ok?"ok":"err");
+    out.textContent=r.at?checkText(r)+(r.persisted?"":" · 临时结果，保存后请重新验证"):r.message;
+    if(r.persisted && editing) (editing.checks ||= {})[k]=r;
+  }catch{out.textContent="验证请求失败";}
+  finally{btn.disabled=false;}
 }
 
 async function removeAccount(a){
-  if (!confirm("删除「" + a.vendor + "」？钥匙串中的 key 也会一并删除。")) return;
+  if (!confirm("删除「" + accountName(a) + "」？钥匙串中的 key 也会一并删除。")) return;
   const r = await api("/api/models/delete", { id: a.id });
   toast(r.ok ? "已删除" : (r.message || "删除失败"));
   refresh();
 }
 
 async function refreshBalances(){
-  const target = accounts.filter(a => a.balance_supported);
+  const target = accounts.filter(a => a.balance_supported && a.enabled!==false);
   if (!target.length){ toast("当前没有支持自动查余额的平台"); return; }
   const btn = $("#balanceBtn");
   btn.disabled = true;
@@ -378,8 +428,13 @@ function fillTemplates(){
     '<option value="' + i + '">' + esc(t.name) + '</option>').join("");
   $("#mTemplate").onchange = () => {
     const t = TEMPLATES[Number($("#mTemplate").value)] || TEMPLATES[0];
+    if(Object.keys(endpointValues()).length && !confirm("应用模板会替换全部协议地址及余额设置，继续吗？")){
+      $("#mTemplate").value="0";return;
+    }
     $("#mVendor").value = t.vendor;
-    $("#mBaseUrl").value = t.base_url;
+    $("#mProtocol").value="openai";
+    $("#mKind").value=t.vendor?(t.vendor==="OpenRouter"?"relay":"official"):"unknown";
+    renderEndpoints({endpoints:{openai:t.base_url}});
     $("#mQuotaUnit").value = t.unit;
     $("#mQuotaPeriod").value = t.period;
     $("#mBalPreset").value = t.bal || "none";
@@ -389,16 +444,19 @@ function fillTemplates(){
 
 function openEdit(a){
   editing = a || null;
-  $("#editTitle").textContent = a ? "编辑平台" : "添加平台";
+  $("#editTitle").textContent = a ? "编辑账号" : "添加账号";
   $("#mTemplate").value = "0";
   $("#mVendor").value = a ? a.vendor || "" : "";
-  $("#mBaseUrl").value = a ? a.base_url || "" : "";
+  $("#mAlias").value=a?.alias||"";
+  $("#mKind").value=a?.kind||"unknown";
+  $("#mFloor").value=a?.balance_floor||0;
   $("#mProtocol").value = a ? a.protocol || "openai" : "openai";
   $("#mKey").value = "";
   $("#mKey").placeholder = a && a.key_hint && a.key_hint !== "未配置"
     ? "已保存 " + a.key_hint + "，留空则不修改" : "粘贴 key，写入钥匙串";
-  $("#keyHint").className = "hint";
-  $("#keyHint").textContent = "编辑时留空表示不修改已保存的 key。";
+  renderEndpoints(a);
+  $("#probeModel").innerHTML="";
+  $(".sheet-body").scrollTop=0;
   $("#mModels").value = a ? (a.models || []).map(m => m.name === m.model_id ? m.model_id : m.name + "|" + m.model_id).join("\n") : "";
   $("#capsBox").innerHTML = "";
   capsMap = {};
@@ -425,7 +483,7 @@ function openEdit(a){
   setTimeout(() => $("#mVendor").focus(), 30);
 }
 
-function closeEdit(){ $("#editModal").classList.remove("show"); }
+function closeEdit(){ $("#editModal").classList.remove("show"); $("#mKey").value=""; }
 
 async function save(){
   const rows = parseModelRows($("#mModels").value);
@@ -434,7 +492,9 @@ async function save(){
   const payload = {
     id: editing ? editing.id : "",
     vendor: $("#mVendor").value.trim(),
-    base_url: $("#mBaseUrl").value.trim(),
+    alias: $("#mAlias").value.trim(), kind: $("#mKind").value,
+    endpoints:endpointValues(), balance_floor:$("#mFloor").value,
+    base_url: defaultBase(),
     protocol: $("#mProtocol").value,
     key: $("#mKey").value.trim(),
     models: $("#mModels").value,
@@ -450,6 +510,10 @@ async function save(){
     enabled: $("#mEnabled").checked
   };
   if (!payload.vendor){ toast("请填写平台名称"); return; }
+  if(editing?.key_set && !payload.key){
+    const added=Object.values(payload.endpoints).filter(url=>!Object.values(editing.endpoints).includes(url));
+    if(added.length && !confirm("以下地址将使用此账号已有的密钥，请确认可信。\n"+added.join("\n"))) return;
+  }
   const bp = $("#mBalPreset").value;
   if (bp === "custom"){
     const path = $("#mBalPath").value.trim(), field = $("#mBalField").value.trim();
@@ -458,6 +522,7 @@ async function save(){
   } else {
     payload.balance_cfg = bp === "none" ? null : Object.assign({}, BAL_PRESETS[bp]);
   }
+  if(payload.balance_cfg && editing && payload.base_url!==editing.base_url && !confirm("余额查询将使用新的默认地址。已确认余额接口适用于该地址吗？")) return;
   const btn = $("#saveBtn");
   btn.disabled = true;
   try{
@@ -488,7 +553,14 @@ $("#mModels").addEventListener("input", () => renderCaps());
 $("#guessCapsBtn").onclick = applyGuessCaps;
 $("#balanceBtn").onclick = refreshBalances;
 $("#mBalPreset").onchange = syncBalFields;
-$("#testKeyBtn").onclick = testKey;
+$("#mKind").innerHTML=optionsOf(kinds);
+$("#mProtocol").innerHTML=optionsOf(protocols);
+$("#mProtocol").onchange=syncDefault;
+$("#mKey").oninput=()=>Object.keys(protocols).forEach(resetCheck);
+$("#kindFilter").innerHTML='<option value="">全部类型</option>'+optionsOf(kinds);
+$("#protocolFilter").innerHTML='<option value="">全部协议</option>'+optionsOf(protocols);
+$("#findAccount").oninput=render;
+$("#kindFilter").onchange=$("#protocolFilter").onchange=render;
 
 fillTemplates();
 refresh();

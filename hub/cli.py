@@ -17,7 +17,7 @@ from .core import (
     KEYCHAIN_ACCOUNT,
     run_cmd,
 )
-from .models import anthropic_base, claude_models_payload, get_secret, load_models
+from .models import account_label, anthropic_base, claude_models_payload, get_secret, load_models
 from .storage import load_json_file, write_json_file
 
 
@@ -82,7 +82,7 @@ def claude_binding_env(binding=None):
     acc = next((a for a in load_models() if a.get("id") == binding.get("account")), None)
     if not acc:
         return None, "", "绑定的模型账号不存在：%s" % binding.get("account")
-    vendor = acc.get("vendor") or binding.get("account")
+    vendor = account_label(acc)
     if acc.get("enabled") is False:
         return None, "", "%s 已停用" % vendor
     base = anthropic_base(acc)
@@ -214,7 +214,7 @@ def apply_claude_binding(account_id, model, key_mode="helper"):
     acc = next((a for a in load_models() if a.get("id") == account_id), None)
     if not acc:
         return {"ok": False, "message": "模型账号不存在：%s" % account_id}
-    vendor = acc.get("vendor") or account_id
+    vendor = account_label(acc)
     if acc.get("enabled") is False:
         return {"ok": False, "message": "%s 已停用" % vendor}
     base = anthropic_base(acc)

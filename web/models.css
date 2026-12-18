@@ -259,3 +259,24 @@
     #groups .row, #filters .row{ justify-content:flex-start; padding:3px 10px; }
   }
   /* == END MINIMAL-TOPNAV v2 == */
+
+.provider-filter,.endpoint-line{display:flex;align-items:center;gap:8px}
+.provider-filter{margin:0 0 14px;flex-wrap:wrap}
+.provider-filter input,.provider-filter select,#probeModel{
+  font:inherit;font-size:12px;color:var(--text);background:var(--panel);
+  border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px}
+.provider-filter input{width:min(320px,100%)}
+.vendor{flex-wrap:wrap;overflow-wrap:anywhere}
+.proto{color:var(--muted);white-space:nowrap}
+.probe-result{font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap}
+.probe-result.passed,.endpoint-box .ok{color:#087d72}
+.probe-result.failed{color:var(--danger)}
+.endpoint-box{border:1px solid var(--line);border-radius:12px;padding:14px;font-size:13px}
+#probeModel{max-width:60%}
+#endpointRows .field{margin-top:10px}
+.endpoint-line input{min-width:0;flex:1}
+.primary-endpoint label{color:var(--text);font-weight:600}
+.primary-endpoint label:after{content:"默认";font-size:10px;background:var(--surface);padding:2px 6px;margin-left:8px;border-radius:4px}
+.endpoint-box .hint{color:var(--muted);overflow-wrap:anywhere}
+.endpoint-box .err{color:var(--danger)}
+@media(prefers-color-scheme:dark){.probe-result.passed,.endpoint-box .ok{color:#5eead4}}

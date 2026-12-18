@@ -1,8 +1,6 @@
 from . import safety
 from urllib.error import HTTPError
-from urllib.request import Request
-from urllib.request import urlopen
-import json
+from .protocols import generate
 import os
 import shlex
 import shutil
@@ -22,7 +20,7 @@ from .environment import (
     local_versions,
 )
 from .github import _GH_JOBS, _GH_JOBS_LOCK, _job_log, _job_new
-from .models import get_secret, load_models
+from .models import account_label, get_secret, load_models
 from .projects import normalize_path
 from .storage import load_json_file, write_json_file
 
@@ -366,8 +364,8 @@ def http_tool_accounts():
             continue
         out.append({
             "account": a["id"],
-            "vendor": a.get("vendor") or "未命名平台",
-            "protocol": "anthropic" if a.get("protocol") == "anthropic" else "openai",
+            "vendor": account_label(a),
+            "protocol": a.get("protocol") or "openai",
             "models": models,
         })
     return out
@@ -425,14 +423,14 @@ def call_http_model(account_id, model, prompt, system="", messages=None, timeout
     acc = next((a for a in load_models() if a["id"] == account_id), None)
     if not acc:
         return "", "", "模型账号不存在：%s" % account_id
-    vendor = acc.get("vendor") or "兼容账号"
+    vendor = account_label(acc)
     if acc.get("enabled") is False:
         return "", "", "%s 已停用" % vendor
     base = str(acc.get("base_url") or "").strip().rstrip("/")
     key = get_secret(acc.get("key_ref"))
     if not base or not key:
         return "", "", "%s 缺少 Base URL 或 API Key" % vendor
-    protocol = "anthropic" if acc.get("protocol") == "anthropic" else "openai"
+    protocol = acc.get("protocol") or "openai"
     if not model:
         first = next((str(m.get("model_id") or m.get("name") or "").strip()
                       for m in acc.get("models") or [] if isinstance(m, dict)), "")
@@ -448,49 +446,12 @@ def call_http_model(account_id, model, prompt, system="", messages=None, timeout
     elif prompt and all(m.get("role") != "user" for m in msgs):
         msgs.append({"role": "user", "content": prompt})
 
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if protocol == "anthropic":
-        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
-        sys_parts = [m["content"] for m in msgs if m.get("role") == "system"]
-        body = {
-            "model": model,
-            "max_tokens": 2048,
-            "messages": [m for m in msgs if m.get("role") != "system"],
-        }
-        if sys_parts:
-            body["system"] = "\n\n".join(sys_parts)
-        url = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
-    else:
-        headers["Authorization"] = "Bearer " + key
-        body = {"model": model, "messages": msgs, "temperature": 0, "stream": False}
-        url = base + ("/chat/completions" if base.endswith("/v1") else "/v1/chat/completions")
-
     try:
-        req = Request(url, data=json.dumps(body).encode("utf-8"), headers=headers)
-        with urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
+        text = generate(base, "openai" if protocol == "custom" else protocol, key, model, msgs, timeout)
     except HTTPError as exc:
-        try:
-            detail = exc.read().decode("utf-8", "replace")[:200]
-        except Exception:
-            detail = ""
-        return "", "", "%s 返回 HTTP %d %s" % (vendor, exc.code, detail)
-    except Exception as exc:
-        return "", "", "%s 无法连接：%s" % (vendor, str(exc)[:160])
-
-    text = ""
-    if protocol == "anthropic":
-        blocks = data.get("content") if isinstance(data, dict) else None
-        if isinstance(blocks, list):
-            text = "\n".join(b.get("text") or "" for b in blocks if isinstance(b, dict))
-    else:
-        choices = data.get("choices") if isinstance(data, dict) else None
-        if isinstance(choices, list) and choices:
-            message = choices[0].get("message") or {}
-            text = message.get("content") or ""
-            if isinstance(text, list):
-                text = "\n".join(b.get("text") or "" for b in text if isinstance(b, dict))
-    text = (text or "").strip()
+        return "", "", "%s 返回 HTTP %d" % (vendor, exc.code)
+    except Exception:
+        return "", "", "%s 无法连接或响应格式异常" % vendor
     if not text:
         return "", "", "%s 没有返回内容" % vendor
     return text, "%s · %s" % (vendor, model), ""
