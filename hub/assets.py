@@ -682,6 +682,7 @@ def handle_assets_scan(payload):
     return {"ok": True, "id": job["id"], "message": "已开始扫描"}
 
 
+@safety.serialized(safety.config_lock)
 def handle_assets_config(payload):
     cfg = load_assets_config()
     if "roots" in payload:
@@ -699,18 +700,7 @@ def handle_assets_config(payload):
     return {"ok": True, "config": {"roots": cfg["roots"], "exclude": cfg["exclude"]}}
 
 
-def _assets_update_index(asset_id, field, value):
-    idx = _load_assets_index()
-    changed = False
-    for it in idx["items"]:
-        if it.get("id") == asset_id:
-            it[field] = value
-            changed = True
-    if changed:
-        write_json_file(ASSETS_INDEX_FILE, idx)
-    return changed
-
-
+@safety.serialized(safety.config_lock)
 def handle_assets_ignore(payload):
     asset_id = str(payload.get("id") or "")
     if not asset_id:
@@ -719,10 +709,10 @@ def handle_assets_ignore(payload):
     cfg = load_assets_config()
     cfg["ignored"][asset_id] = ignored
     save_assets_config(cfg)
-    _assets_update_index(asset_id, "ignored", ignored)
     return {"ok": True, "ignored": ignored}
 
 
+@safety.serialized(safety.config_lock)
 def handle_assets_tag(payload):
     asset_id = str(payload.get("id") or "")
     if not asset_id:
@@ -737,10 +727,10 @@ def handle_assets_tag(payload):
     else:
         cfg["tags"].pop(asset_id, None)
     save_assets_config(cfg)
-    _assets_update_index(asset_id, "tags", tags)
     return {"ok": True, "tags": tags}
 
 
+@safety.serialized(safety.config_lock)
 def handle_assets_note(payload):
     asset_id = str(payload.get("id") or "")
     if not asset_id:
@@ -752,5 +742,4 @@ def handle_assets_note(payload):
     else:
         cfg["notes"].pop(asset_id, None)
     save_assets_config(cfg)
-    _assets_update_index(asset_id, "note", note)
     return {"ok": True, "note": note}

@@ -44,3 +44,6 @@ _artifacts/
 *.bak
 aihub.py.snapshot-*
 .workbuddy/
+
+# SQLite 数据库、日志及首次迁移备份
+/.aihub-data/

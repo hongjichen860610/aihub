@@ -1,3 +1,4 @@
+from . import storage
 from . import __version__
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -186,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(assets_payload())
         elif path == "/api/assets/summary":
             self._json(assets_payload()["summary"])
+        elif path == "/api/assets/history":
+            self._json({"history": storage.scan_history()})
         elif path == "/api/assets/job":
             q = parse_qs(urlparse(self.path).query)
             self._json(assets_job_status((q.get("id") or [""])[0]))
@@ -532,6 +535,7 @@ def handle_openapp(payload):
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    storage.initialize()
     url = "http://127.0.0.1:%d" % PORT
     print("AI Hub %s 已启动：%s" % (__version__, url))
     print("按 Ctrl+C 退出")

@@ -1,3 +1,4 @@
+from . import safety
 from urllib.error import HTTPError
 from urllib.request import Request
 from urllib.request import urlopen
@@ -192,6 +193,7 @@ def handle_env_detect(payload):
             "managers": info["managers"]}
 
 
+@safety.serialized(safety.config_lock)
 def handle_env_ignore(payload):
     """忽略/恢复某项目的环境提示（写入 envs.json 的 _envIgnored 列表）。"""
     path = normalize_path(payload.get("path"))
@@ -218,6 +220,7 @@ def env_ignored(path):
     return bool(key and isinstance(lst, list) and key in lst)
 
 
+@safety.serialized(safety.config_lock)
 def handle_env_switch(payload):
     """为项目绑定某个运行时版本，写入 envs.json（按 realpath 键控，不改全局环境）。"""
     path = normalize_path(payload.get("path"))
@@ -318,15 +321,16 @@ def _run_env_auto_install(job, path, kind, version, provider, command, tool):
 
         # 安装成功：自动写入项目级绑定（provider 决定后续如何解析路径）
         job["step"] = "写入项目绑定"
-        prefs = load_env_prefs()
-        key = os.path.realpath(path)
-        entry = prefs.get(key) if isinstance(prefs.get(key), dict) else {}
-        entry[kind] = version
-        if provider:
-            entry["provider"] = provider
-        entry["updatedAt"] = int(time.time())
-        prefs[key] = entry
-        write_json_file(ENV_FILE, prefs)
+        with safety.config_lock:
+            prefs = load_env_prefs()
+            key = os.path.realpath(path)
+            entry = prefs.get(key) if isinstance(prefs.get(key), dict) else {}
+            entry[kind] = version
+            if provider:
+                entry["provider"] = provider
+            entry["updatedAt"] = int(time.time())
+            prefs[key] = entry
+            write_json_file(ENV_FILE, prefs)
         _ENV_REQ_CACHE.pop(path, None)
         _LOCAL_VER_CACHE["at"] = 0.0  # 让下次检测读到新装的版本
 
@@ -492,6 +496,7 @@ def call_http_model(account_id, model, prompt, system="", messages=None, timeout
     return text, "%s · %s" % (vendor, model), ""
 
 
+@safety.serialized(safety.config_lock)
 def handle_tool_save(payload):
     """新增或修改自定义 CLI 工具。"""
     tools = load_custom_tools()
@@ -538,6 +543,7 @@ def handle_tool_save(payload):
     return {"ok": True, "tool": entry, "message": "已保存 %s" % entry["label"]}
 
 
+@safety.serialized(safety.config_lock)
 def handle_tool_delete(payload):
     tid = str(payload.get("id") or "").strip()
     tools = load_custom_tools()

@@ -1,3 +1,4 @@
+from . import safety
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request
@@ -152,6 +153,7 @@ def public_account(a):
     return out
 
 
+@safety.serialized(safety.config_lock)
 def handle_model_save(payload):
     accounts = load_models()
     acc_id = str(payload.get("id") or "").strip()
@@ -224,6 +226,7 @@ def handle_model_save(payload):
     return {"ok": True, "account": public_account(account)}
 
 
+@safety.serialized(safety.config_lock)
 def handle_model_delete(payload):
     acc_id = str(payload.get("id") or "").strip()
     accounts = load_models()
@@ -411,11 +414,17 @@ def handle_model_balance(payload):
     except Exception as exc:
         return {"ok": False, "message": "无法连接：%s" % str(exc)[:120]}
 
-    account["balance"] = round(balance, 4)
-    account["balance_unit"] = unit
-    account["balance_at"] = time.strftime("%Y-%m-%d %H:%M")
-    account["updated_at"] = account["balance_at"]
-    save_models(accounts)
+    with safety.config_lock:
+        accounts = load_models()
+        latest = next((a for a in accounts if a["id"] == acc_id), None)
+        if latest != account:
+            return {"ok": False, "message": "账号已变化，请重新查询余额"}
+        account = latest
+        account["balance"] = round(balance, 4)
+        account["balance_unit"] = unit
+        account["balance_at"] = time.strftime("%Y-%m-%d %H:%M")
+        account["updated_at"] = account["balance_at"]
+        save_models(accounts)
     return {"ok": True, "account": public_account(account),
             "message": "余额 %s%s" % (unit, round(balance, 2))}
 

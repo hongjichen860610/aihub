@@ -520,6 +520,7 @@ def handle_project_action(payload):
     return {"ok": False, "message": "未知操作：%s" % action}
 
 
+@safety.serialized(safety.project_lock)
 def handle_project_save(payload):
     from .environment import detect_admin_paths
     data = payload.get("project") or {}

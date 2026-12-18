@@ -1,12 +1,27 @@
 import json
 import os
 import tempfile
-from .core import PROJECTS_FILE, RUNTIME_FILE
+from .core import BASE_DIR, PROJECTS_FILE, RUNTIME_FILE
+from .database import Database
+
+_store = None
+
+
+def initialize(root=BASE_DIR):
+    global _store
+    _store = Database(root)
+    return _store
+
+
+def scan_history():
+    return _store.history() if _store else []
 
 
 # ---------------- 项目管理 ----------------
 
 def load_json_file(path, default):
+    if _store and str(path) in _store.paths:
+        return _store.read(_store.paths[str(path)], default)
     try:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
@@ -15,10 +30,17 @@ def load_json_file(path, default):
 
 
 def write_json_file(path, obj):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
-                                     dir=os.path.dirname(path), delete=False) as f:
+    if _store and str(path) in _store.paths:
+        return _store.write(_store.paths[str(path)], obj, _atomic_write)
+    _atomic_write(path, json.dumps(obj, ensure_ascii=False, indent=2).encode())
+
+
+def _atomic_write(path, raw):
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as f:
         try:
-            json.dump(obj, f, ensure_ascii=False, indent=2)
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
             f.close()
             os.replace(f.name, path)
         finally:

@@ -19,6 +19,7 @@ def serialized(lock):
     return wrap
 
 
+config_lock = threading.RLock()
 project_lock = threading.RLock()
 trash_lock = threading.RLock()
 _children = {}

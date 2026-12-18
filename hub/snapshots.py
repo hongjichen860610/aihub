@@ -5,6 +5,7 @@ import re
 from .assets import (
     _apply_user_meta,
     _load_assets_index,
+    assets_payload,
     assets_summary,
     ensure_evidence,
     load_assets_config,
@@ -211,7 +212,7 @@ def assets_diff_payload(base=None, target=None):
 
 
 def handle_assets_snapshot(payload):
-    idx = _load_assets_index()
+    idx = assets_payload()
     if not idx["items"]:
         return {"ok": False, "message": "还没有扫描结果，无法保存快照"}
     try:

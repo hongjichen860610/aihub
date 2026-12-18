@@ -1,3 +1,4 @@
+from . import safety
 import json
 import os
 import re
@@ -27,7 +28,7 @@ CLAUDE_ENV_KEYS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_
                    "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL")
 CLAUDE_SHELL_FILES = (".zshrc", ".zprofile", ".zshenv",
                       ".bashrc", ".bash_profile", ".profile")
-CLI_LOCK = threading.Lock()
+CLI_LOCK = threading.RLock()
 _CLAUDE_VERSION = {"at": 0.0, "value": ""}
 _CLAUDE_MODELS = {"at": 0.0, "value": []}
 
@@ -339,6 +340,7 @@ def restore_claude_binding():
     return {"ok": True, "message": "已恢复切换前的 Claude Code 配置"}
 
 
+@safety.serialized(CLI_LOCK)
 def _record_claude_verify(ok, message, latency, checks, output=""):
     state = load_cli_state()
     entry = state.get("claude") if isinstance(state.get("claude"), dict) else {}

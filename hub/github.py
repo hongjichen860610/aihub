@@ -1,3 +1,4 @@
+from . import safety
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -824,12 +825,13 @@ def _run_github_import(job, parsed, target):
             "init": plan.get("init") or [],
             "runtime": runtime,
         }
-        projects = load_projects()
-        real = os.path.realpath(target)
-        projects = [p for p in projects
-                    if os.path.realpath(normalize_path(p.get("path") or "")) != real]
-        projects.append(project)
-        save_projects(projects)
+        with safety.project_lock:
+            projects = load_projects()
+            real = os.path.realpath(target)
+            projects = [p for p in projects
+                        if os.path.realpath(normalize_path(p.get("path") or "")) != real]
+            projects.append(project)
+            save_projects(projects)
         _RUNTIME_CHECK.pop(project["id"], None)
         invalidate_ports_cache()
         job["result"] = {"projectId": project["id"], "port": port, "verified": verified,
@@ -950,12 +952,13 @@ def _run_github_update(job, p):
                 code = _run_step(job, ["/bin/zsh"] + shell_args() + [cmd], path, timeout=1200)
                 if code != 0:
                     raise RuntimeError("依赖重装失败（退出码 %s），可点「修复环境」重试" % code)
-        projects = load_projects()
-        for item in projects:
-            if item.get("id") == p.get("id"):
-                item["commit"] = remote[:7]
-                item["branch"] = branch
-        save_projects(projects)
+        with safety.project_lock:
+            projects = load_projects()
+            for item in projects:
+                if item.get("id") == p.get("id"):
+                    item["commit"] = remote[:7]
+                    item["branch"] = branch
+            save_projects(projects)
         job["result"] = {"message": "已更新到 %s，重启项目后生效" % remote[:7]}
         job["step"] = "完成"
         job["status"] = "done"
@@ -1093,12 +1096,13 @@ def _run_prepare(job, p, venv_dir):
             if code != 0:
                 _job_log(job, "初始化命令未成功：" + cmd)
 
-        projects = load_projects()
-        for item in projects:
-            if item.get("id") == p.get("id"):
-                item["runtime"] = rt
-                break
-        save_projects(projects)
+        with safety.project_lock:
+            projects = load_projects()
+            for item in projects:
+                if item.get("id") == p.get("id"):
+                    item["runtime"] = rt
+                    break
+            save_projects(projects)
         _RUNTIME_CHECK.pop(p.get("id"), None)
         job["result"] = {"message": "环境已就绪"}
         job["step"] = "完成"

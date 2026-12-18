@@ -1,3 +1,4 @@
+from . import safety
 from urllib.request import Request
 from urllib.request import urlopen
 import json
@@ -396,6 +397,7 @@ def load_env_prefs():
     return data if isinstance(data, dict) else {}
 
 
+@safety.serialized(safety.config_lock)
 def save_node_pref(path, version):
     prefs = load_env_prefs()
     prefs[os.path.realpath(path)] = {"node": version}
@@ -745,6 +747,7 @@ def handle_project_scan(payload):
     return {"ok": True, "projects": found}
 
 
+@safety.serialized(safety.project_lock)
 def handle_project_import(payload):
     items = payload.get("items") or []
     projects = load_projects()
