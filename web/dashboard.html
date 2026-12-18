@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · 总览</title>
+<style>{{css}}</style>
+</head>
+<body>
+<header class="rail">
+  <div class="brand"><span class="mark"></span>AI Hub</div>
+  {{nav}}
+  <div class="rail-foot foot-line" id="version"></div>
+</header>
+<main>
+  <div class="heading"><h1>本机总览</h1><span id="stamp" role="status">正在读取本机状态…</span><button id="reload" aria-label="刷新总览">↻ 刷新</button></div>
+  <section id="metrics" aria-label="资源摘要"></section>
+  <div class="columns">
+    <div>
+      <section><h2>项目状态<a href="/projects">管理项目 ↗</a></h2><div id="services"></div></section>
+      <section><h2>磁盘与资产<a href="/assets">查看资产 ↗</a></h2><div id="storage"></div></section>
+    </div>
+    <div>
+      <section><h2>待处理 <small id="count"></small></h2><div id="alerts"></div></section>
+      <section><h2>系统负载 <small id="cores"></small></h2><div id="loads"></div></section>
+      <section><h2>占用最大的资产<a href="/assets">全部 ↗</a></h2><div id="top"></div></section>
+    </div>
+  </div>
+</main>
+<script>{{js}}</script>
+</body>
+</html>

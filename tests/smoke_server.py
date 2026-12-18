@@ -17,7 +17,7 @@ def main():
         shutil.copy(source / "aihub.py", root)
         (root / "assets.json").write_text('{"notes":{}}')
         (root / "assets.index.json").write_text(json.dumps({
-            "updated": 10, "items": [{"id": "demo", "size": 123}],
+            "updated": 10, "items": [{"id": "demo", "name": "Demo", "size": 123}],
             "summary": {"count": 1, "total_size": 123}}))
         for iteration in range(2):
             proc = subprocess.Popen([sys.executable, "-u", "-c", """
@@ -48,6 +48,9 @@ http.serve_forever()
 
                 for name in ("projects", "models", "assets", "tools"):
                     assert b"<!DOCTYPE html>" in call("/" + name)
+                assert b"<!DOCTYPE html>" in call("/")
+                assert call("/api/dashboard")["assets"]["count"] == 1
+                assert any(row[1] == "Demo" for row in call("/api/search")["rows"])
                 assert call("/api/version")["version"]
                 assert len(call("/api/assets/history")["history"]) == 1
                 assert call("/api/assets/summary")["count"] == 1

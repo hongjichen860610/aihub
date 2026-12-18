@@ -182,6 +182,7 @@ function render(){
   }
   renderFilters();
   bindOps();
+  hubLocate("#rows tr[data-id]");
 }
 
 function bindOps(){

@@ -131,7 +131,7 @@ function builtinRows(){
   const rows = data.tools.filter(t => t.kind !== "custom");
   return rows.map(t => {
     const caps = t.files ? '<span class="tag">可读代码</span>' : '<span class="tag">仅上下文</span>';
-    return '<div class="row">' +
+    return '<div class="row" data-id="' + esc(t.id) + '">' +
       '<span class="dot' + (t.available ? " on" : "") + '"></span>' +
       '<span class="name">' + esc(t.label) + "</span>" + caps +
       '<span class="detail" title="' + esc(t.detail) + '">' + esc(t.detail) + "</span>" +
@@ -197,7 +197,7 @@ function customRows(){
   }
   return list.map(t => {
     const mode = t.input === "stdin" ? "stdin" : "arg";
-    return '<div class="row">' +
+    return '<div class="row" data-id="' + esc(t.id) + '">' +
       '<span class="dot' + (t.available ? " on" : "") + '"></span>' +
       '<span class="name">' + esc(t.label) + "</span>" +
       '<span class="tag">' + mode + "</span>" +
@@ -219,6 +219,7 @@ function render(){
   $("#envList").innerHTML = envRows();
   $("#httpList").innerHTML = httpRows();
   $("#customList").innerHTML = customRows();
+  hubLocate(".row[data-id]");
   const avail = data.tools.filter(t => t.available).length;
   const custom = data.tools.filter(t => t.kind === "custom").length;
   const claude = claudeCli();

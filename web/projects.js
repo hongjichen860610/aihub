@@ -499,6 +499,12 @@ function renderPorts(){
     "<thead><tr><th>端口</th><th>进程</th><th>PID</th><th>项目</th><th>工作目录</th><th>操作</th></tr></thead><tbody>" +
     (rows || '<tr><td colspan="6" class="muted">暂无监听端口</td></tr>') + "</tbody>";
   $("#portsTable").querySelectorAll("[data-kill]").forEach(b => b.onclick = () => killListener(b));
+  if (!hubLocated && new URLSearchParams(location.search).get("ports")==="all"){
+    hubLocated=true;
+    $("#portsBox").open=true;
+    $("#portsBox").scrollIntoView({block:"center"});
+  }
+  hubLocate("#portsTable [data-port]", "port");
   $("#portCount").textContent = listeners.length ? "（" + listeners.length + "）" : "";
 }
 

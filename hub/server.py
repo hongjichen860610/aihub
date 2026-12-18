@@ -72,7 +72,8 @@ from .models import (
     handle_model_save,
     handle_model_test,
 )
-from .pages import ASSETS_PAGE, MODELS_PAGE, PROJECTS_PAGE, TOOLS_PAGE
+from .dashboard import overview, search_index
+from .pages import DASHBOARD_PAGE, ASSETS_PAGE, MODELS_PAGE, PROJECTS_PAGE, TOOLS_PAGE
 from .projects import (
     collect_projects,
     handle_project_action,
@@ -175,7 +176,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard():
             return
         path = urlparse(self.path).path
-        if path in ("/", "/index.html", "/projects", "/projects.html"):
+        if path in ("/", "/index.html", "/dashboard", "/dashboard.html"):
+            self._send(DASHBOARD_PAGE, "text/html; charset=utf-8")
+        elif path == "/api/dashboard":
+            self._json(overview())
+        elif path == "/api/search":
+            self._json(search_index())
+        elif path in ("/projects", "/projects.html"):
             self._send(PROJECTS_PAGE, "text/html; charset=utf-8")
         elif path in ("/models", "/models.html"):
             self._send(MODELS_PAGE, "text/html; charset=utf-8")

@@ -534,6 +534,12 @@ async function load(){
     fillFilters();
     render();
     renderHistory();
+    const requested = new URLSearchParams(location.search).get("id");
+    if (requested && !hubLocated) {
+      hubLocated = true;
+      openDetail(requested);
+      if (!current) toast("该资产已不在当前索引中");
+    }
   } catch(e){ toast("读取资产索引失败"); }
 }
 $("#q").oninput = render;
