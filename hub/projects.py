@@ -574,15 +574,18 @@ def handle_project_delete(payload):
     return {"ok": True, "message": "已删除（运行中的进程未终止）"}
 
 
-def read_log(p, lines=160):
+def read_log(p, lines=160, previous=""):
     path = log_path_for(p)
     if not os.path.exists(path):
         return {"lines": [], "path": path}
     try:
-        size = os.path.getsize(path)
         with open(path, "rb") as f:
-            f.seek(max(0, size - 65536))
+            st = os.fstat(f.fileno())
+            revision = f"{st.st_ino}-{st.st_size}-{st.st_mtime_ns}"
+            if revision == previous:
+                return {"unchanged": True, "revision": revision}
+            f.seek(max(0, st.st_size - 65536))
             text = f.read().decode("utf-8", "replace")
-        return {"lines": text.splitlines()[-lines:], "path": path}
+        return {"lines": text.splitlines()[-lines:], "path": path, "revision": revision}
     except Exception as exc:
         return {"lines": ["日志读取失败：%s" % exc], "path": path}

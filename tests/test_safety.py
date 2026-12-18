@@ -16,6 +16,18 @@ class SafetyTests(unittest.TestCase):
                 self.assertFalse(safety.terminate(entry, {"path": "/"}))
             kill.assert_not_called()
 
+    def test_group_probe_permission_error(self):
+        for groups, expected in (("1 2", True), ("", False), ("123", False)):
+            with patch.object(safety, "owned", return_value=True), \
+                 patch.object(os, "killpg", side_effect=lambda pid, sig: None if sig else self.denied()), \
+                 patch.object(subprocess, "check_output", return_value=groups), \
+                 patch.object(safety.time, "sleep"):
+                self.assertEqual(safety.terminate({"pid": 123}, {}), expected)
+
+    @staticmethod
+    def denied():
+        raise PermissionError()
+
     def test_managed_group(self):
         with tempfile.TemporaryDirectory() as root, subprocess.Popen(
                 ["sleep", "30"], cwd=root, start_new_session=True) as child:

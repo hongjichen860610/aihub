@@ -74,7 +74,9 @@ function fmtNum(n){
   return String(Math.round(n));
 }
 
-async function refresh(){
+const refresh = makeRefresh(collectPage, () => 60000);
+
+async function collectPage(){
   try{
     const data = await api("/api/models");
     accounts = data.accounts || [];
@@ -489,5 +491,3 @@ $("#testKeyBtn").onclick = testKey;
 
 fillTemplates();
 refresh();
-setInterval(refresh, 5000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

@@ -1,3 +1,4 @@
+from . import status_cache
 import json
 import os
 import tempfile
@@ -31,8 +32,10 @@ def load_json_file(path, default):
 
 def write_json_file(path, obj):
     if _store and str(path) in _store.paths:
-        return _store.write(_store.paths[str(path)], obj, _atomic_write)
-    _atomic_write(path, json.dumps(obj, ensure_ascii=False, indent=2).encode())
+        _store.write(_store.paths[str(path)], obj, _atomic_write)
+    else:
+        _atomic_write(path, json.dumps(obj, ensure_ascii=False, indent=2).encode())
+    status_cache.invalidate()
 
 
 def _atomic_write(path, raw):

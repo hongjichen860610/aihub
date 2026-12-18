@@ -4,7 +4,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| core、storage | 端口、根目录、系统命令、JSON 原子替换 |
+| core、storage、database | 端口、根目录、系统命令、SQLite 与 JSON 兼容层 |
 | projects、safety | 进程、端口、身份核验、排他移动 |
 | environment、github | 环境检测、扫描、仓库导入 |
 | analysis、verification | 识别与试运行 |
@@ -22,6 +22,16 @@
 - allocated_size 取已归属文件的 st_blocks × 512。reclaimable_size 仅估算完整扫描、无嵌套且符合建议等级的独占分配量。APFS 克隆、快照和废纸篓会影响实际释放。
 - scan_state 可为 complete、partial、failed 或 virtual。每项默认限制 2 万文件、10 秒，部分结果不能清理。没有该字段的历史记录按旧口径展示。
 
+## v1.2 数据与刷新
+
+服务绑定端口后由 storage.initialize 迁移九类本地 JSON。database 使用 SQLite 标准库、WAL 和单连接锁。documents 按文件名保存 JSON 文档及镜像摘要，scan_history 保存最近 100 次扫描汇总，initial_backup 保存首次迁移原文。快照仍是独立 JSON。schema 版本由 PRAGMA user_version 管理。
+
+每次启动以有效的 JSON 镜像为交接依据。写事务中先更新数据库，再原子替换镜像，最后提交。镜像写入失败时 SQLite 回滚。两个存储无法跨介质原子提交，镜像替换后中断时下次启动按摘要重新导入。运行中禁止其他程序同时修改这些 JSON。按业务加锁保护读改写，余额请求结束后重新核对账号。配置、备注和索引分别保存。
+
+status_cache 为项目、工具、环境、资产分别缓存 1.5、5、10、5 秒。保存数据或 POST 返回时失效。web/polling.js 在同一页面合并重叠的刷新。资产扫描仍逐文件核验，不复用上次目录大小。
+
 ## 验证
 
 在 macOS 运行 python3 -m unittest discover -v。进程测试需要 ps 能看到测试创建的 sleep 进程。模拟废纸篓在临时目录。页面测试在内存中调用 HTTP 处理器，不占用本机端口。
+
+用 `python3 tests/smoke_server.py` 在临时目录运行回环 HTTP 验证。用 `node tests/polling.test.js` 验证轮询合并和后台暂停。

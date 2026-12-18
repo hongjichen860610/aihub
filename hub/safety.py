@@ -69,6 +69,17 @@ def terminate(entry, project):
             os.killpg(pid, 0)
         except ProcessLookupError:
             return True
+        except PermissionError:
+            # Darwin may return EPERM while the last group member is exiting.
+            try:
+                groups = subprocess.check_output(["ps", "-axo", "pgid="],
+                                                 text=True, timeout=2).split()
+            except (OSError, subprocess.SubprocessError):
+                return False
+            if not groups or not all(g.isdigit() for g in groups):
+                return False
+            if str(pid) not in groups:
+                return True
         time.sleep(0.1)
     return False  # Never escalate against a group whose leader may have exited.
 

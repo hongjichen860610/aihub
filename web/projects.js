@@ -30,7 +30,9 @@ function toast(msg){
   toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-async function refresh(){
+const refresh = makeRefresh(collectPage, () => projects.some(p => p.running) ? 4000 : 15000);
+
+async function collectPage(){
   try{
     const data = await api("/api/projects");
     projects = data.projects || [];
@@ -1035,23 +1037,29 @@ function openLog(id){
   if (!p) return;
   logId = id;
   $("#logTitle").textContent = "日志 · " + p.name;
+  logRevision = "";
   $("#logBody").textContent = "加载中…";
   openModal("logModal");
   loadLog();
   if (logTimer) clearInterval(logTimer);
-  logTimer = setInterval(loadLog, 2000);
+  logTimer = setInterval(() => { if (!document.hidden) loadLog(); }, 2000);
 }
 
+let logRevision = "", logRequest = null;
 async function loadLog(){
-  if (!logId) return;
+  if (!logId || logRequest === logId) return;
+  const id = logRequest = logId;
   try{
-    const res = await api("/api/projects/log?id=" + encodeURIComponent(logId));
+    const res = await api("/api/projects/log?id=" + encodeURIComponent(id) + "&previous=" + encodeURIComponent(logRevision));
+    if (id !== logId || res.unchanged) return;
+    logRevision = res.revision || "";
     const box = $("#logBody");
     const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
     box.textContent = (res.lines && res.lines.length) ? res.lines.join("\n") : "(暂无日志)";
     $("#logPath").textContent = res.path || "";
     if (stick) box.scrollTop = box.scrollHeight;
   }catch(err){ /* 日志读取失败时保留当前内容 */ }
+  finally { if (logRequest === id) logRequest = null; }
 }
 
 /* ---------------- 项目诊断面板 ---------------- */
@@ -1461,5 +1469,3 @@ $("#scanAll").onchange = e => {
 $("#scanRoots").value = "~/code\n~/Projects\n~/workspace";
 
 refresh();
-setInterval(refresh, 4000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

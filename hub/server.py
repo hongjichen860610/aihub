@@ -1,4 +1,4 @@
-from . import storage
+from . import status_cache, storage
 from . import __version__
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -156,6 +156,8 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, body, ctype, code=200):
         if isinstance(body, str):
             body = body.encode("utf-8")
+        if getattr(self, "command", "") == "POST":
+            status_cache.invalidate()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -184,9 +186,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/version":
             self._json({"version": __version__})
         elif path == "/api/assets":
-            self._json(assets_payload())
+            self._json(status_cache.assets.read(assets_payload))
         elif path == "/api/assets/summary":
-            self._json(assets_payload()["summary"])
+            self._json(status_cache.assets.read(assets_payload)["summary"])
         elif path == "/api/assets/history":
             self._json({"history": storage.scan_history()})
         elif path == "/api/assets/job":
@@ -203,22 +205,22 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/status":
             self._json(collect_status())
         elif path == "/api/ai/tools":
-            self._json(ai_tools_payload())
+            self._json(status_cache.tools.read(ai_tools_payload))
         elif path == "/api/env/status":
-            self._json(env_tools_payload())
+            self._json(status_cache.environment.read(env_tools_payload))
         elif path == "/api/models":
             self._json(collect_models())
         elif path == "/api/claude/models":
             self._json(claude_models_payload())
         elif path == "/api/projects":
-            self._json(collect_projects())
+            self._json(status_cache.projects.read(collect_projects))
         elif path == "/api/workspaces":
             self._json({"workspaces": workspace_list()})
         elif path == "/api/projects/log":
             q = parse_qs(urlparse(self.path).query)
             p = project_by_id((q.get("id") or [""])[0])
             if p:
-                self._json(read_log(p))
+                self._json(read_log(p, previous=(q.get("previous") or [""])[0]))
             else:
                 self._json({"error": "项目不存在"}, 404)
         elif path == "/api/github/job":

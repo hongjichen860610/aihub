@@ -231,7 +231,9 @@ function render(){
   document.querySelectorAll("[data-test]").forEach(b => b.onclick = () => testTool(b.dataset.test, b));
 }
 
-async function refresh(){
+const refresh = makeRefresh(collectPage, () => 30000);
+
+async function collectPage(){
   try{
     const res = await api("/api/ai/tools");
     data = { tools: res.tools || [], http: res.http || [], clis: res.clis || [], env: data.env || { managers: [], runtimes: [] } };
@@ -346,4 +348,3 @@ $("#restoreClaudeBtn").onclick = async () => {
 };
 
 refresh();
-setInterval(refresh, 6000);

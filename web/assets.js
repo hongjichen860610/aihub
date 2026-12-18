@@ -494,6 +494,7 @@ function closeDetail(){ $("#detail").hidden = true; current = null; }
 function pollJob(id){
   clearInterval(jobTimer);
   jobTimer = setInterval(async () => {
+    if (document.hidden) return;
     try {
       const j = await api("/api/assets/job?id=" + encodeURIComponent(id || ""));
       $("#prog").hidden = false;
@@ -507,6 +508,24 @@ function pollJob(id){
     } catch(e){ clearInterval(jobTimer); $("#prog").hidden = true; }
   }, 1500);
 }
+async function renderHistory(){
+  if (!$("#history").open) return;
+  const panel = $("#historyRows");
+  try {
+    const {history} = await api("/api/assets/history");
+    if (!history.length) { panel.textContent = "完成扫描后会在这里保留统计摘要。"; return; }
+    const rows = history.map(({updated, summary:s}) => {
+      const state = s.legacy === false ? (s.incomplete ? s.incomplete + " 项不完整" : "完整") : "旧口径";
+      return "<tr>" + [fmtUpdated(updated), s.count, fmtSize(s.total_size),
+        s.allocated_size == null ? "—" : fmtSize(s.allocated_size), state]
+        .map(value => "<td>" + esc(value) + "</td>").join("") + "</tr>";
+    });
+    panel.innerHTML = "<table><thead><tr><th>扫描时间</th><th>资产数</th><th>逻辑大小</th>" +
+      "<th>分配空间估算</th><th>状态</th></tr></thead><tbody>" + rows.join("") + "</tbody></table>";
+  } catch(e) { panel.textContent = "无法读取扫描记录"; }
+}
+$("#history").addEventListener("toggle", renderHistory);
+
 async function load(){
   try {
     const d = await api("/api/assets");
@@ -514,6 +533,7 @@ async function load(){
     $("#scanInfo").textContent = "索引更新：" + fmtUpdated(d.updated);
     fillFilters();
     render();
+    renderHistory();
   } catch(e){ toast("读取资产索引失败"); }
 }
 $("#q").oninput = render;

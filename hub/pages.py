@@ -8,7 +8,10 @@ def render(name):
     def read(ext):
         return (WEB / f"{name}.{ext}").read_text(encoding="utf-8")
 
-    return read("html").replace("{{css}}", read("css")).replace("{{js}}", read("js"))
+    script = read("js")
+    if name != "assets":
+        script = (WEB / "polling.js").read_text(encoding="utf-8") + "\n" + script
+    return read("html").replace("{{css}}", read("css")).replace("{{js}}", script)
 
 
 PROJECTS_PAGE = render("projects")
