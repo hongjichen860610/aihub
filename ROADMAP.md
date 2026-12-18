@@ -1,6 +1,6 @@
 # AI Hub 升级路线图
 
-AI Hub 面向同时使用多个 Agent 的个人开发者，统一管理本机项目、环境、进程、磁盘、AI 工具及使用成本。继续使用 macOS、Python 标准库、SQLite 和 JSON 兼容备份。GitHub 稳定基线为 v1.4.0，已包含 v1.3 的总览和搜索。
+AI Hub 面向同时使用多个 Agent 的个人开发者，统一管理本机项目、环境、进程、磁盘、AI 工具及使用成本。继续使用 macOS、Python 标准库、SQLite 和 JSON 兼容备份。GitHub 稳定基线为 v1.5.0，已包含 Agent 发现与 CC Switch 共存功能。
 
 ## v1.5 模型与 Agent 管理
 
