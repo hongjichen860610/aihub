@@ -372,6 +372,7 @@ def collect_projects():
             "starting": running and not ports and 0 < uptime < 20,
             "managed": managed,
             "pids": sorted(pids),
+            "managed_pids": sorted(tree),
             "ports": sorted(ports),
             "portUrls": {str(n): local_url(n) for n in sorted(ports)},
             "cpu": cpu,

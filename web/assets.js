@@ -488,6 +488,12 @@ function openDetail(id){
     : "该资产尚未在 aihub 中登记") +
     (canClean ? '<div class="summary" style="margin-top:6px">该项可清理：只会移入系统废纸篓，需二次确认，可在清理记录里撤销。</div>'
               : '<div class="summary" style="margin-top:6px">该项不建议回收，不提供清理按钮。</div>');
+  if (current.category === "dependency" && current.real_path) {
+    const relation = document.createElement("a");
+    relation.href = "/resources?resource=" + encodeURIComponent("dep:" + current.real_path);
+    relation.textContent = "查看关联项目 →";
+    $("#dLinks").append(relation);
+  }
   $("#detail").hidden = false;
 }
 function closeDetail(){ $("#detail").hidden = true; current = null; }

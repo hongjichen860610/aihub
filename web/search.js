@@ -1,4 +1,9 @@
 (() => {
+  document.addEventListener("keydown",e=>{
+    if ((e.metaKey||e.ctrlKey) && !e.altKey && e.key==="5"){
+      e.preventDefault(); location.href="/resources";
+    }
+  });
   const trigger = document.querySelector("#hub-search");
   const dialog = document.createElement("dialog");
   dialog.id = "hub-dialog";
@@ -6,8 +11,8 @@
   dialog.innerHTML = '<header><input placeholder="搜项目、端口、模型、工具、资产…" aria-label="搜索资源" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="hub-results"><button>关闭</button></header><div id="hub-results" role="listbox"></div><footer>↑ ↓ 选择　↵ 打开　Esc 关闭</footer>';
   document.body.append(dialog);
   const input = dialog.querySelector("input"), list = dialog.querySelector("#hub-results");
-  const pages = ["总览","项目","模型","工具","资产"].map((x,i) =>
-    ["页面",x,"",["/","/projects","/models","/tools","/assets"][i]]);
+  const pages = ["总览","项目","模型","工具","资产","资源关联"].map((x,i) =>
+    ["页面",x,"",["/","/projects","/models","/tools","/assets","/resources"][i]]);
   let rows = [], cursor = -1, loading = false, failed = false;
   function select(i){
     if (!list.children.length) return;

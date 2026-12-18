@@ -1,4 +1,4 @@
-"""Assemble the four bundled pages at startup without a build step."""
+"""Assemble the bundled pages at startup without a build step."""
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -24,4 +24,5 @@ PROJECTS_PAGE = render("projects")
 MODELS_PAGE = render("models")
 TOOLS_PAGE = render("tools")
 ASSETS_PAGE = render("assets")
+RESOURCES_PAGE = render("resources")
 DASHBOARD_PAGE = render("dashboard")

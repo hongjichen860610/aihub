@@ -73,7 +73,8 @@ from .models import (
     handle_model_test,
 )
 from .dashboard import overview, search_index
-from .pages import DASHBOARD_PAGE, ASSETS_PAGE, MODELS_PAGE, PROJECTS_PAGE, TOOLS_PAGE
+from .resources import resources, set_tool
+from .pages import RESOURCES_PAGE, DASHBOARD_PAGE, ASSETS_PAGE, MODELS_PAGE, PROJECTS_PAGE, TOOLS_PAGE
 from .projects import (
     collect_projects,
     handle_project_action,
@@ -178,6 +179,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html", "/dashboard", "/dashboard.html"):
             self._send(DASHBOARD_PAGE, "text/html; charset=utf-8")
+        elif path in ("/resources", "/resources.html"):
+            self._send(RESOURCES_PAGE, "text/html; charset=utf-8")
+        elif path == "/api/resources":
+            self._json(resources())
         elif path == "/api/dashboard":
             self._json(overview())
         elif path == "/api/search":
@@ -267,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(handle_tool_test(payload))
         elif self.path == "/api/env/detect":
             self._json(handle_env_detect(payload))
+        elif self.path == "/api/resources/tool":
+            self._json(set_tool(payload))
         elif self.path == "/api/env/switch":
             self._json(handle_env_switch(payload))
         elif self.path == "/api/env/ignore":

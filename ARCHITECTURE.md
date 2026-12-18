@@ -12,6 +12,12 @@
 | assets、accounting | 资产发现、索引、去重、分类汇总 |
 | cleanup、snapshots | 废纸篓操作、审计、历史对比 |
 
+## v1.4 资源关联
+
+GET /api/resources 在 hub/resources.py 汇总已登记项目。运行时按类型归类，声明与本机默认版本比较。依赖按常用子目录真实路径归并，大小来自索引。进程来源区分托管进程组和监听进程工作目录。页面不调用模型或执行项目命令。
+
+POST /api/resources/tool 接收 project、tool 与布尔值 enabled。使用项目锁修改可选的 linked_tools 字段，通过已有 SQLite 与 JSON 镜像持久化。解除最后一个关联后移除字段。无数据库结构变更。
+
 ## v1.3 总览与搜索
 
 hub/dashboard.py 复用项目与资产探测缓存，读取账号元数据及工具配置，不调用外部模型。web/nav.html、web/search.css 和 web/search.js 由 pages.py 注入各页。打开搜索时加载一次允许展示的字段，键入时由本页筛选。资源链接只指向本机页面，通过 URL 参数定位。

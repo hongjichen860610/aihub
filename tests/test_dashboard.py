@@ -41,7 +41,7 @@ class DashboardTests(TestCase):
         self.assertNotIn("PRIVATE", json.dumps(data))
 
     def test_navigation(self):
-        for page in ("dashboard", "projects", "tools", "models", "assets"):
+        for page in ("dashboard", "projects", "tools", "models", "assets", "resources"):
             html = pages.render(page)
             self.assertEqual(html.count('aria-current="page"'), 1)
             self.assertIn('id="hub-search"', html)

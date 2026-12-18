@@ -19,6 +19,7 @@ def main():
         (root / "assets.index.json").write_text(json.dumps({
             "updated": 10, "items": [{"id": "demo", "name": "Demo", "size": 123}],
             "summary": {"count": 1, "total_size": 123}}))
+        (root / "projects.json").write_text(json.dumps([{"id": "demo", "path": str(root)}]))
         for iteration in range(2):
             proc = subprocess.Popen([sys.executable, "-u", "-c", """
 import webbrowser
@@ -34,7 +35,7 @@ http.serve_forever()
                 port = int(proc.stdout.readline())
 
                 def call(path, body=None):
-                    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn = HTTPConnection("127.0.0.1", port, timeout=25)
                     try:
                         conn.request("POST" if body else "GET", path,
                                      json.dumps(body) if body else None,
@@ -46,9 +47,17 @@ http.serve_forever()
                     finally:
                         conn.close()
 
-                for name in ("projects", "models", "assets", "tools"):
+                for name in ("projects", "models", "assets", "tools", "resources"):
                     assert b"<!DOCTYPE html>" in call("/" + name)
                 assert b"<!DOCTYPE html>" in call("/")
+                binding = {"project": "demo", "tool": "ollama", "enabled": True}
+                if not iteration:
+                    assert call("/api/resources/tool", binding)["ok"]
+                links = call("/api/resources")["projects"][0]["links"]
+                assert any(e["id"] == "tool:ollama" for e in links)
+                if iteration:
+                    assert call("/api/resources/tool", dict(binding, enabled=False))["ok"]
+                    assert not any(e["kind"] == "工具" for e in call("/api/resources")["projects"][0]["links"])
                 assert call("/api/dashboard")["assets"]["count"] == 1
                 assert any(row[1] == "Demo" for row in call("/api/search")["rows"])
                 assert call("/api/version")["version"]

@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey)]()
 
-`aihub.py` 是启动入口，运行时需保留同级的 `hub/` 和 `web/` 目录，只用标准库，没有 `requirements.txt`，也没有构建步骤。运行后在本机 `http://127.0.0.1:8799` 打开总览，可切换以下五个页面。
+`aihub.py` 是启动入口，运行时需保留同级的 `hub/` 和 `web/` 目录，只用标准库，没有 `requirements.txt`，也没有构建步骤。运行后在本机 `http://127.0.0.1:8799` 打开总览，可切换以下六个页面。
 
 | 页面 | 解决什么问题 |
 | --- | --- |
@@ -18,6 +18,9 @@
 | **模型** | 多个平台的 API Key 散落在各处，模型能力、余额、可用性心里没数 |
 | **工具** | Ollama / Claude Code / OpenClaw 装没装、能不能用、该用哪个模型 |
 | **资产**（`/assets`，`⌘4`） | 盘点本机全部可识别资产的磁盘占用、分类、来源与运行状态，支持筛选、标记、证据链、可回收建议、快照对比与导出 |
+| **关联**（`/resources`，`⌘5`） | 从项目查看运行时、依赖目录、进程和工具，也可反查关联项目 |
+
+[资源关联验收指南](TESTING-v1.4.md)
 
 ## 全局搜索
 

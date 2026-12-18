@@ -216,6 +216,7 @@ function card(p){
           esc(p.name) + (p.type ? "<em>" + esc(p.type) + "</em>" : "") +
         "</div>" +
         '<div class="status ' + statusCls + '">' + status + "</div>" +
+        '<a class="task-link" href="/resources?project=' + encodeURIComponent(p.id) + '">关联</a> ' +
         '<button class="task-link" data-act="diag" data-id="' + p.id + '">诊断 →</button>' +
       "</div>" +
       '<div class="ports">' + ports + "</div>" +

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Hub · 资源关联</title>
+<style>{{css}}</style>
+</head>
+<body>
+<header class="rail">
+  <div class="brand"><span class="mark"></span>AI Hub</div>
+  {{nav}}
+  <div class="rail-foot" id="updated"></div>
+</header>
+<main>
+  <header class="line"><h1>资源关联</h1><button id="reload">↻ 刷新关联</button></header>
+  <p id="summary">正在读取项目和本机环境…</p>
+  <div class="layout">
+    <aside>
+      <div class="tabs"><button id="forward">按项目</button><button id="reverse">按资源</button></div>
+      <input type="search" id="query" placeholder="搜索名称、路径、端口…" aria-label="查找关联">
+      <select id="filter" aria-label="筛选资源类型" hidden>
+        <option value="">全部资源</option><option>环境</option><option>依赖</option><option>进程</option><option>工具</option>
+        <option value="shared">多项目关联</option>
+      </select>
+      <div id="items"></div>
+    </aside>
+    <article id="detail"></article>
+  </div>
+  <dialog id="edit">
+    <form id="binding">
+      <h2>登记 AI 工具</h2>
+      <p>仅保存该项目的工具清单，不会安装工具、切换模型或修改密钥。</p>
+      <select id="tools" aria-label="选择 AI 工具" required></select>
+      <div class="line"><button type="button" id="cancel">取消</button><button class="primary" id="save">保存关联</button></div>
+    </form>
+  </dialog>
+  <div role="status" id="notice" hidden></div>
+</main>
+<script>{{js}}</script>
+</body>
+</html>
