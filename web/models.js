@@ -13,7 +13,8 @@ const TEMPLATES = [
   { name:"阿里百炼", vendor:"阿里百炼", base_url:"https://dashscope.aliyuncs.com/compatible-mode/v1", unit:"tokens", period:"total" },
   { name:"火山方舟", vendor:"火山方舟", base_url:"https://ark.cn-beijing.volces.com/api/v3", unit:"tokens", period:"total" },
   { name:"百度千帆", vendor:"百度千帆", base_url:"https://qianfan.baidubce.com/v2", unit:"tokens", period:"total" },
-  { name:"Kimi 开放平台", vendor:"Kimi", base_url:"https://api.moonshot.cn/v1", unit:"元", period:"total", bal:"moonshot" },
+  { name:"DragonAPI", vendor:"DragonAPI", protocol:"responses", kind:"relay", base_url:"https://newapi.dragon3api.com/v1", unit:"tokens", period:"total" },
+  { name:"Kimi 开放平台", vendor:"Kimi", base_url:"https://api.moonshot.cn/v1", endpoints:{openai:"https://api.moonshot.cn/v1",responses:"https://api.moonshot.cn/v1",anthropic:"https://api.moonshot.cn/anthropic"}, unit:"元", period:"total", bal:"moonshot" },
   { name:"MiniMax", vendor:"MiniMax", base_url:"https://api.minimax.chat/v1", unit:"元", period:"total" },
   { name:"百川智能", vendor:"百川智能", base_url:"https://api.baichuan-ai.com/v1", unit:"元", period:"total" },
   { name:"OpenRouter", vendor:"OpenRouter", base_url:"https://openrouter.ai/api/v1", unit:"请求", period:"day", bal:"openrouter" },
@@ -104,6 +105,11 @@ function resetCheck(k){
   if(!out) return;
   const unchanged=!$("#mKey").value && endpoint(k)===editing?.endpoints?.[k]?.replace(/\/+$/,"");
   const c=unchanged && editing?.checks?.[k];
+  if(c && c.model!==$("#probeModel").value){
+    out.className="hint";
+    out.textContent="当前模型未验证 · 上次记录 "+checkText(c);
+    return;
+  }
   out.className="hint "+(c ? c.ok?"ok":"err" : "");
   out.textContent=checkText(c);
 }
@@ -306,6 +312,7 @@ function renderCaps(skipCollect){
   const select=$("#probeModel"), prev=select.value;
   select.innerHTML=rows.length?rows.map(m=>'<option value="'+esc(m.model_id)+'">'+esc(m.model_id)+'</option>').join(""):'<option value="">请先填写模型</option>';
   if(rows.some(m=>m.model_id===prev)) select.value=prev;
+  if(prev!==select.value) Object.keys(protocols).forEach(resetCheck);
   if (!rows.length){
     box.innerHTML = '<div class="caps-empty">先填写上面的模型列表</div>';
     return;
@@ -378,7 +385,13 @@ async function fetchForModal(){
 async function testProtocol(k,btn){
   const out=$("#check-"+k), model=$("#probeModel").value, base=endpoint(k);
   if(!model||!base){toast("请先填写协议地址与模型 ID");return;}
-  if(!confirm("向 "+base+" 发送 "+protocols[k]+" 验证请求？模型为 "+model+"，可能产生费用。")) return;
+  if(k==="anthropic" && /^https:\/\/api\.moonshot\.cn(\/v1)?$/.test(base)){
+    $("#base-anthropic").value="https://api.moonshot.cn/anthropic";
+    resetCheck(k);
+    return testProtocol(k,btn);
+  }
+  const limit=base.startsWith("https://api.moonshot.cn/")?256:32;
+  if(!confirm("向 "+base+" 发送 "+protocols[k]+" 验证请求？模型为 "+model+"，输出上限 "+limit+" tokens，可能产生费用。")) return;
   btn.disabled=true;
   const key=$("#mKey").value.trim();
   out.textContent="验证中…";
@@ -389,6 +402,7 @@ async function testProtocol(k,btn){
     out.className="hint "+(r.ok?"ok":"err");
     out.textContent=r.at?checkText(r)+(r.persisted?"":" · 临时结果，保存后请重新验证"):r.message;
     if(r.persisted && editing) (editing.checks ||= {})[k]=r;
+    if($("#probeModel").value!==model) resetCheck(k);
   }catch{out.textContent="验证请求失败";}
   finally{btn.disabled=false;}
 }
@@ -432,9 +446,9 @@ function fillTemplates(){
       $("#mTemplate").value="0";return;
     }
     $("#mVendor").value = t.vendor;
-    $("#mProtocol").value="openai";
-    $("#mKind").value=t.vendor?(t.vendor==="OpenRouter"?"relay":"official"):"unknown";
-    renderEndpoints({endpoints:{openai:t.base_url}});
+    $("#mProtocol").value=t.protocol||"openai";
+    $("#mKind").value=t.vendor?(t.kind||(t.vendor==="OpenRouter"?"relay":"official")):"unknown";
+    renderEndpoints({endpoints:t.endpoints||{[t.protocol||"openai"]:t.base_url}});
     $("#mQuotaUnit").value = t.unit;
     $("#mQuotaPeriod").value = t.period;
     $("#mBalPreset").value = t.bal || "none";
@@ -556,6 +570,7 @@ $("#mBalPreset").onchange = syncBalFields;
 $("#mKind").innerHTML=optionsOf(kinds);
 $("#mProtocol").innerHTML=optionsOf(protocols);
 $("#mProtocol").onchange=syncDefault;
+$("#probeModel").onchange=()=>Object.keys(protocols).forEach(resetCheck);
 $("#mKey").oninput=()=>Object.keys(protocols).forEach(resetCheck);
 $("#kindFilter").innerHTML='<option value="">全部类型</option>'+optionsOf(kinds);
 $("#protocolFilter").innerHTML='<option value="">全部协议</option>'+optionsOf(protocols);

@@ -14,3 +14,8 @@
 - 使用未保存的 Key 验证只显示临时结果。使用已存 Key 时，添加或修改地址后需要先保存。拉取模型列表不会生成协议通过记录。
 - 有余额接口的账号可设置提醒值并手动刷新余额。提醒按最近一次查询结果计算，停用账号不提醒。
 - 本版不修改 CC Switch、Claude Code 或 Codex 配置。跨 Agent 分配属于 v1.5.2。
+
+## rc.2 回归
+
+- Kimi 开放平台的 Chat Completions 和 Responses 使用 `https://api.moonshot.cn/v1`，Anthropic 使用 `https://api.moonshot.cn/anthropic`。验证仅发一次请求，输出上限为 256 tokens，其他站点仍为 32。切换验证模型时，旧模型结果应标明历史记录。
+- DragonAPI 模板默认使用 Responses。模板只填写地址，不自动读取其他应用的密钥。

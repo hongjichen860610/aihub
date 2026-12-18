@@ -141,6 +141,47 @@ class ProviderTests(TestCase):
         self.assertFalse(self.rows[0]["checks"])
         self.net.assert_not_called()
 
+    def test_kimi_probe(self):
+        base = "https://api.moonshot.cn/v1"
+        a = self.save(base_url=base, endpoints={"anthropic": base, "responses": base})
+        self.assertEqual(a["endpoints"]["anthropic"], "https://api.moonshot.cn/anthropic")
+        self.assertEqual(models.anthropic_base(a), "https://api.moonshot.cn/anthropic")
+        for protocol, path, data in (
+            ("openai", "v1/chat/completions", {"choices": [{"message": {"content": "OK"}}]}),
+            ("responses", "v1/responses", {"output_text": "OK"}),
+            ("anthropic", "anthropic/v1/messages", {"content": [{"type": "thinking"}, {"text": "OK"}]}),
+        ):
+            self.net.side_effect = lambda *args, **kw: io.BytesIO(json.dumps(data).encode())
+            r = models.handle_model_test(dict(id=a["id"], probe=True, protocol=protocol, base_url=base))
+            self.assertTrue(r["ok"])
+            req = self.net.call_args.args[0]
+            self.assertEqual(req.full_url, "https://api.moonshot.cn/" + path)
+            self.assertIn(256, json.loads(req.data).values())
+        self.assertEqual(protocols.api_root("https://other.example/v1", "anthropic"), "https://other.example/v1")
+
+    def test_incomplete_probe(self):
+        a = self.save()
+        for protocol, data in (
+            ("responses", {"incomplete_details": {"reason": "max_output_tokens"}}),
+            ("openai", {"choices": [{"finish_reason": "length", "message": {"reasoning_content": "private"}}]}),
+            ("anthropic", {"stop_reason": "max_tokens", "content": [{"type": "thinking"}]}),
+        ):
+            self.net.side_effect = lambda *args, **kw: io.BytesIO(json.dumps(data).encode())
+            r = models.handle_model_test(dict(id=a["id"], probe=True, protocol=protocol))
+            self.assertFalse(r["ok"])
+            self.assertIn("上限", r["message"])
+            self.assertNotIn("private", json.dumps(r))
+
+    def test_parallel_protocols(self):
+        a = self.save()
+        def change(*args, **kwargs):
+            self.rows[0]["checks"]["responses"] = {"ok": True}
+            return "OK"
+        with patch.object(models, "generate", side_effect=change):
+            r = models.handle_model_test(dict(id=a["id"], probe=True))
+        self.assertTrue(r["ok"])
+        self.assertEqual(set(self.rows[0]["checks"]), {"openai", "responses"})
+
     def test_paths(self):
         self.assertEqual(protocols.api_root("https://test.example", "responses"), "https://test.example/v1")
         for path in ("/v1", "/api/paas/v4", "/v3"):

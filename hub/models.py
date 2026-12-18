@@ -2,7 +2,7 @@ from . import safety
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request
-from .protocols import PATHS, checked_base, generate, headers_for, open_api, api_root
+from .protocols import PATHS, ProbeError, protocol_base, checked_base, generate, headers_for, open_api, api_root
 from datetime import date, timedelta
 import math
 import json
@@ -144,7 +144,7 @@ def endpoints(account):
         result.setdefault("anthropic", account["anthropic_base_url"])
     if account.get("base_url"):
         result[account.get("protocol") or "openai"] = account["base_url"]
-    return result
+    return {k: protocol_base(v, k) for k, v in result.items()}
 
 
 def account_alerts(a):
@@ -205,8 +205,8 @@ def handle_model_save(payload):
     if protocol not in (*PATHS, "custom") or kind not in KINDS or not isinstance(raw, dict):
         return {"ok": False, "message": "账号类型或协议无效"}
     try:
-        bases = {k: checked_base(v) for k, v in raw.items() if k in PATHS and v}
-        new_base = checked_base(payload.get("base_url", bases.get(protocol)))
+        bases = {k: protocol_base(checked_base(v), k) for k, v in raw.items() if k in PATHS and v}
+        new_base = protocol_base(checked_base(payload.get("base_url", bases.get(protocol))), protocol)
         if new_base:
             bases[protocol] = new_base
         else:
@@ -500,7 +500,7 @@ def handle_model_test(payload):
     if not isinstance(protocol, str) or protocol not in PATHS:
         return {"ok": False, "message": "请选择支持验证的协议"}
     saved = endpoints(account).get(protocol, "").rstrip("/")
-    base = str(payload.get("base_url", saved) or "").strip().rstrip("/")
+    base = protocol_base(payload.get("base_url", saved), protocol)
     models = clean_models(payload.get("models") if "models" in payload else account.get("models"))
     if not base or not models:
         return {"ok": False, "message": "请填写协议地址和模型 ID"}
@@ -521,6 +521,8 @@ def handle_model_test(payload):
         text = generate(base, protocol, key, model, [{"role": "user", "content": "Reply OK"}], 25, probe=True)
         ok = bool(text)
         message = "验证通过" if ok else "未返回该协议的文本内容"
+    except ProbeError as exc:
+        message = str(exc)
     except HTTPError as exc:
         reason = {401: "密钥无效", 403: "无权限", 404: "地址或模型不存在", 429: "限流或额度不足"}
         message = "%s（HTTP %d）" % (reason.get(exc.code, "请求失败"), exc.code)
@@ -532,7 +534,9 @@ def handle_model_test(payload):
         with safety.config_lock:
             accounts = load_models()
             latest = next((a for a in accounts if a["id"] == aid), None)
-            if latest != account:
+            # Other protocols can finish while this request is in flight.
+            if latest is None or any(latest.get(k) != account.get(k) for k in
+                                     (set(account) | set(latest)) - {"checks"}):
                 return {"ok": False, "message": "账号已变化，请刷新后重新验证"}
             latest.setdefault("checks", {})[protocol] = result
             save_models(accounts)
