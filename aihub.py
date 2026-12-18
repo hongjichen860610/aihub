@@ -6,7 +6,7 @@
 仅使用 Python 标准库，无第三方依赖。
 """
 
-from hub import safety
+from hub import safety, accounting
 import tempfile
 import base64
 import binascii
@@ -5392,65 +5392,6 @@ def _fmt_asset_time(ts):
         return ""
 
 
-def _path_stats(path, max_files=20000, max_seconds=10):
-    """只读统计目录/文件大小；硬链接按 inode 去重，符号链接不跟随，超时标记 truncated。"""
-    out = {"size": 0, "files": 0, "created": 0, "modified": 0, "truncated": False}
-    path = normalize_path(path)
-    if not path:
-        return out
-    if os.path.isfile(path):
-        try:
-            st = os.stat(path)
-            out["size"] = int(st.st_size)
-            out["files"] = 1
-            out["modified"] = st.st_mtime
-            out["created"] = getattr(st, "st_birthtime", 0) or st.st_mtime
-        except OSError:
-            pass
-        return out
-    if not os.path.isdir(path):
-        return out
-    started = time.time()
-    seen = set()
-    stack = [path]
-    while stack:
-        if time.time() - started > max_seconds or out["files"] >= max_files:
-            out["truncated"] = True
-            break
-        cur = stack.pop()
-        try:
-            with os.scandir(cur) as entries:
-                for ent in entries:
-                    try:
-                        st = ent.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if stat.S_ISDIR(st.st_mode):
-                        stack.append(ent.path)
-                        continue
-                    if not stat.S_ISREG(st.st_mode):
-                        continue
-                    key = (st.st_dev, st.st_ino)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    out["size"] += int(st.st_size)
-                    out["files"] += 1
-                    if st.st_mtime > out["modified"]:
-                        out["modified"] = st.st_mtime
-                    birth = getattr(st, "st_birthtime", 0)
-                    if birth and (not out["created"] or birth < out["created"]):
-                        out["created"] = birth
-                    if out["files"] >= max_files:
-                        out["truncated"] = True
-                        break
-        except OSError:
-            pass
-    if not out["created"] and out["modified"]:
-        out["created"] = out["modified"]
-    return out
-
-
 # ---- 来源证据链与脱敏（FR-13）----
 
 CONFIDENCE_LABELS = {"high": "高", "medium": "中", "low": "低", "unknown": "未知"}
@@ -5608,7 +5549,10 @@ def ensure_reclaim(rec):
         "reason": str(rec.get("reclaim_reason") or ""),
         "risk": str(rec.get("reclaim_risk") or "low"),
     }
-    rec["reclaimable_size"] = int(rec.get("size") or 0) if level in ("safe", "caution") else 0
+    eligible = (level in ("safe", "caution") and rec.get("scan_state") == "complete"
+                and not rec.get("nested_assets") and not rec.get("parents")
+                and rec.get("status") != "running")
+    rec["reclaimable_size"] = rec.get("exclusive_allocated", 0) if eligible else 0
     return rec
 
 
@@ -5633,7 +5577,7 @@ def _apply_user_meta(rec, cfg):
 
 
 def _asset_record(path, name, category, source, cfg, evidence="", ai=None,
-                  size_path=None, virtual=False, **extra):
+                  virtual=False, **extra):
     path = normalize_path(path)
     if not path and not virtual:
         return None
@@ -5641,7 +5585,7 @@ def _asset_record(path, name, category, source, cfg, evidence="", ai=None,
         return None
     real = os.path.realpath(path) if path else ""
     rid = real or ("v-" + category + ":" + str(name or "unknown"))
-    st = _path_stats(size_path or path) if path else {
+    st = {
         "size": 0, "files": 0, "created": 0, "modified": 0, "truncated": False}
     if ai is None:
         hit_name, kw_name = _ai_flag(str(name or ""))
@@ -5927,17 +5871,20 @@ def collect_assets(cfg=None):
             rec["parents"] = parents
             rec["parent"] = parents[0]
             rec["shared_with"] = len(parents)
-            rec["shared_size"] = int(rec.get("size") or 0)
-            rec["exclusive_size"] = int(rec.get("size") or 0)
             rec["evidence"] = (rec.get("evidence") or "") + "；被 %d 个项目引用" % len(parents)
 
+    accounting.measure(assets)
+    for rec in assets:
+        rec["created"] = _fmt_asset_time(rec["created_ts"])
+        rec["modified"] = _fmt_asset_time(rec["modified_ts"])
+        ensure_reclaim(rec)
     return assets
 
 
 def assets_summary(items):
     visible = [ensure_reclaim(dict(i)) for i in (items or [])
                if isinstance(i, dict) and not i.get("ignored")]
-    total = sum(int(i.get("exclusive_size") or i.get("size") or 0) for i in visible)
+    total = sum(int(i.get("size") or 0) for i in visible)
     file_count = sum(int(i.get("file_count") or 0) for i in visible)
     shared_size = sum(int(i.get("shared_size") or 0) for i in visible)
     by_category = {}
@@ -5945,24 +5892,27 @@ def assets_summary(items):
     for it in visible:
         cat = it.get("category") or "other"
         src = it.get("source") or "未知"
-        by_category[cat] = by_category.get(cat, 0) + int(it.get("exclusive_size") or it.get("size") or 0)
-        by_source[src] = by_source.get(src, 0) + int(it.get("exclusive_size") or it.get("size") or 0)
-    top = sorted(visible, key=lambda x: int(x.get("exclusive_size") or x.get("size") or 0), reverse=True)[:10]
+        by_category[cat] = by_category.get(cat, 0) + int(it.get("size") or 0)
+        by_source[src] = by_source.get(src, 0) + int(it.get("size") or 0)
+    top = sorted(visible, key=lambda x: int(x.get("size") or 0), reverse=True)[:10]
     now = time.time()
     recent = sum(1 for i in visible if i.get("created_ts") and
                  now - float(i["created_ts"]) <= 7 * 86400)
     reclaim_size = sum(int(i.get("reclaimable_size") or 0) for i in visible)
-    reclaim_safe_size = sum(int(i.get("size") or 0) for i in visible
+    reclaim_safe_size = sum(int(i.get("reclaimable_size") or 0) for i in visible
                             if i.get("reclaim_level") == "safe")
     return {
         "count": len(visible),
         "total_size": total,
+        "allocated_size": sum(i.get("allocated_size", 0) for i in visible),
+        "incomplete": sum(bool(i.get("truncated")) for i in visible),
+        "legacy": any("scan_state" not in i for i in visible),
         "file_count": file_count,
         "shared_size": shared_size,
         "by_category": by_category,
         "by_source": by_source,
         "top": [{"id": i.get("id"), "name": i.get("name"), "category": i.get("category"),
-                 "size": i.get("exclusive_size") or i.get("size"),
+                 "size": i.get("size"),
                  "path": i.get("path")} for i in top],
         "recent_count": recent,
         "ai_count": sum(1 for i in visible if i.get("ai_related")),
@@ -6180,6 +6130,8 @@ def _cleanup_asset_check(rec):
     if rec.get("ignored"):
         return False, "已标记忽略的资产不参与清理"
     path = rec.get("real_path") or rec.get("path") or ""
+    if rec.get("scan_state") != "complete" or rec.get("nested_assets"):
+        return False, "需完整扫描且不能包含其他资产"
     if not rec.get("identity") or safety.identity(path) != rec["identity"]:
         return False, "身份缺失或路径已变更，请重新扫描"
     if rec.get("path") and os.path.abspath(rec["path"]) != path:
@@ -6471,6 +6423,8 @@ def assets_diff_payload(base=None, target=None):
     def visible_total(items):
         return sum(int(i.get("size") or 0) for i in items if not i.get("ignored"))
 
+    if old_items and new_items and any("scan_state" not in i for i in old_items) != any("scan_state" not in i for i in new_items):
+        return {"ok": False, "message": "统计口径已升级，请选择两份同版本快照"}
     old_map, new_map = index(old_items), index(new_items)
     summary = {"added": 0, "removed": 0, "increased": 0, "decreased": 0,
                "changed": 0, "added_size": 0, "removed_size": 0,
@@ -11288,7 +11242,7 @@ function evidenceHtml(rec){
 }
 const EXPORT_FIELDS = [
   ["name","名称"], ["category","类别"], ["path","路径"], ["real_path","真实路径"],
-  ["size","大小（字节）"], ["exclusive_size","独占大小（字节）"], ["shared_size","共享大小（字节）"],
+  ["size","去重大小（字节）"], ["allocated_size","已分配（字节）"], ["total_size","总量（字节）"], ["scan_state","扫描状态"], ["exclusive_size","独占大小（字节）"], ["shared_size","共享大小（字节）"],
   ["shared_with","共享引用数"], ["file_count","文件数"], ["source","发现来源"], ["evidence","判定依据"],
   ["confidence_label","置信度"], ["status","状态"], ["created","创建时间"], ["modified","修改时间"],
   ["aihub_page","关联页面"], ["entity_id","关联ID"], ["tags","标签"], ["note","备注"], ["ignored","已忽略"],
@@ -11401,13 +11355,14 @@ function filtered(){
 function renderStats(){
   const s = data.summary || {};
   const cards = [
-    ["总占用", fmtSize(s.total_size), "共 " + (s.count||0) + " 项资产"],
+    [s.legacy ? "旧索引 · 请重新扫描" : "去重逻辑大小", fmtSize(s.total_size),
+      s.legacy ? "旧统计可能重复" : "已分配约 " + fmtSize(s.allocated_size) + " · 不完整 " + s.incomplete + " 项"],
     ["文件总数", String(s.file_count||0), "按扫描结果累计"],
     ["共享占用", fmtSize(s.shared_size), "共享目录只计一次"],
     ["aihub 已收录", String(s.in_aihub_count||0), "项目 / 工具 / 运行时"],
     ["AI 相关", String(s.ai_count||0), "只是一个筛选标签"],
     ["近 7 天新增", String(s.recent_count||0), "按创建时间推测"],
-    ["可回收建议", fmtSize(s.reclaim_size),
+    ["预计可回收（清空废纸篓后）", fmtSize(s.reclaim_size),
       (s.reclaim_count||0) + " 项 · 稳妥 " + fmtSize(s.reclaim_safe_size) +
       " / 谨慎 " + fmtSize(s.reclaim_caution_size)]
   ];
@@ -11447,7 +11402,7 @@ function renderTable(items){
     return '<tr>' +
       '<td><button class="link" data-id="' + esc(i.id) + '">' + esc(i.name) + '</button>' + ai + tags + warn + '</td>' +
       '<td>' + esc(CATS[i.category] || i.category || "其他") + '</td>' +
-      '<td class="num">' + fmtSize(i.exclusive_size || i.size) +
+      '<td class="num">' + fmtSize(i.size) +
         ((i.shared_with||0) > 1 ? '<div class="reclaim-reason">共享 ' + i.shared_with + ' 处</div>' : '') +
         '</td>' +
       '<td><div class="path" title="' + esc(desc) + '">' + esc(desc) + '</div></td>' +
@@ -11557,7 +11512,10 @@ function openDetail(id){
   const rows = [
     ["名称", current.name], ["类别", CATS[current.category] || current.category],
     ["大小", fmtSize(current.size) + "（" + (current.file_count||0) + " 个文件" + (current.truncated?"，部分统计":"") + "）"],
-    ["独占大小", fmtSize(current.exclusive_size || current.size)],
+    ["目录总量（含子资产）", fmtSize(current.total_size)],
+    ["已分配（估算）", fmtSize(current.allocated_size)],
+    ["扫描状态", ({complete:"完整",partial:"部分",failed:"失败",virtual:"虚拟"})[current.scan_state] || "旧索引"],
+    ["独占大小", fmtSize(current.exclusive_size)],
     ["共享大小", fmtSize(current.shared_size) + ((current.shared_with||0) > 1
       ? "（被 " + current.shared_with + " 个项目引用）" : "")],
     ["路径", current.path || "（无本地路径）"], ["真实路径", current.real_path || "—"],
