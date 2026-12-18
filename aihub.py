@@ -6,6 +6,8 @@
 仅使用 Python 标准库，无第三方依赖。
 """
 
+from hub import safety
+import tempfile
 import base64
 import binascii
 import fnmatch
@@ -453,10 +455,15 @@ def load_json_file(path, default):
 
 
 def write_json_file(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                     dir=os.path.dirname(path), delete=False) as f:
+        try:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+            f.close()
+            os.replace(f.name, path)
+        finally:
+            if os.path.exists(f.name):
+                os.unlink(f.name)
 
 
 def load_projects():
@@ -1775,7 +1782,7 @@ def collect_projects():
     for p in projects:
         path = normalize_path(p.get("path") or "")
         entry = runtime.get(p["id"]) if isinstance(runtime.get(p["id"]), dict) else {}
-        mpid = entry.get("pid")
+        mpid = entry.get("pid") if safety.owned(entry, p) else None
         tree = set()
         if mpid:
             tree = {pid for pid, info in ps.items() if info["pgid"] == mpid}
@@ -1859,7 +1866,7 @@ def collect_projects():
 def start_project(p):
     runtime = load_runtime()
     entry = runtime.get(p["id"]) if isinstance(runtime.get(p["id"]), dict) else {}
-    mpid = entry.get("pid")
+    mpid = entry.get("pid") if safety.owned(entry, p) else None
     if mpid and pid_alive(mpid):
         return {"ok": True, "message": "已在运行（PID %s）" % mpid}
 
@@ -1891,7 +1898,7 @@ def start_project(p):
             start_new_session=True,
         )
 
-    runtime[p["id"]] = {"pid": proc.pid, "started": time.time()}
+    runtime[p["id"]] = safety.remember(proc, path, command)
     save_runtime(runtime)
     invalidate_ports_cache()
     message = "已启动（PID %s）" % proc.pid
@@ -1903,63 +1910,12 @@ def start_project(p):
 def stop_project(p):
     runtime = load_runtime()
     entry = runtime.get(p["id"]) if isinstance(runtime.get(p["id"]), dict) else {}
-    mpid = entry.get("pid")
-    ps = ps_table()
-    listeners = list_listeners(force=True)
-    cwds = pids_cwd([l["pid"] for l in listeners])
-    path = os.path.expanduser(p.get("path") or "")
-    me, parent = os.getpid(), os.getppid()
-
-    pids = set()
-    if mpid:
-        pids |= {pid for pid, info in ps.items() if info["pgid"] == mpid}
-        if pid_alive(mpid):
-            pids.add(mpid)
-    for l in listeners:
-        # 不要误杀本面板自身（例如项目目录正好是 aihub 所在目录）
-        if l["port"] == PORT or l["pid"] in (me, parent):
-            continue
-        if is_under(cwds.get(l["pid"], ""), path):
-            pids.add(l["pid"])
-    pids.discard(me)
-    pids.discard(parent)
-
-    if not pids:
-        runtime.pop(p["id"], None)
-        save_runtime(runtime)
-        return {"ok": False, "message": "没有检测到正在运行的进程"}
-
-    # 由本页面启动的项目独占一个进程组，整组结束更彻底
-    if mpid and pid_alive(mpid):
-        try:
-            pgid = os.getpgid(mpid)
-            if pgid != os.getpgid(me):
-                os.killpg(pgid, signal.SIGTERM)
-        except OSError:
-            pass
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-
-    deadline = time.time() + 5
-    while time.time() < deadline and any(pid_alive(x) for x in pids):
-        time.sleep(0.25)
-
-    left = [x for x in pids if pid_alive(x)]
-    for pid in left:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    if left:
-        time.sleep(0.3)
-
+    if not safety.terminate(entry, p):
+        return {"ok": False, "message": "无法确认托管进程身份或进程组仍在运行，已中止。请检查端口和进程。"}
     runtime.pop(p["id"], None)
     save_runtime(runtime)
     invalidate_ports_cache()
-    return {"ok": True, "message": "已停止（%d 个进程）" % len(pids)}
+    return {"ok": True, "message": "已停止托管进程组"}
 
 
 def kill_listener_process(pid):
@@ -1997,6 +1953,7 @@ def kill_listener_process(pid):
         command, pid, ", ".join(":%d" % l["port"] for l in targets))}
 
 
+@safety.serialized(safety.project_lock)
 def handle_project_action(payload):
     p = project_by_id(payload.get("id"))
     if not p:
@@ -2008,8 +1965,9 @@ def handle_project_action(payload):
         if action == "stop":
             return stop_project(p)
         if action == "restart":
-            stop_project(p)
-            time.sleep(0.8)
+            result = stop_project(p)
+            if not result["ok"]:
+                return result
             return start_project(p)
         if action == "prepare":
             return prepare_project(p)
@@ -2054,6 +2012,7 @@ def handle_project_save(payload):
     return {"ok": True, "message": "已添加", "id": new["id"]}
 
 
+@safety.serialized(safety.project_lock)
 def handle_project_delete(payload):
     pid = payload.get("id")
     if not pid:
@@ -4851,7 +4810,7 @@ def handle_tool_test(payload):
             "output": text[-500:], "message": "命令可用，耗时 %dms" % elapsed}
 
 
-def rules_analyze(path, verify=True):
+def rules_analyze(path, verify=False):
     """不依赖 AI：按目录文件推断启动方式，可选试运行确认。"""
     try:
         info = detect_project(path, os.listdir(path))
@@ -4902,7 +4861,7 @@ def analyze_project_with_ai(payload):
         return {"ok": False, "message": "目录不存在：%s（请填写以 / 开头的完整路径）" % path}
     provider, account_id, model_id = normalize_provider(payload)
     if provider == "rules":
-        return rules_analyze(path, payload.get("verify", True))
+        return rules_analyze(path, payload.get("verify") is True)
 
     evidence = project_evidence(path)
     if not evidence:
@@ -4927,7 +4886,7 @@ def analyze_project_with_ai(payload):
 
     def accept(data, source):
         data.update({"ok": True, "source": source})
-        if payload.get("verify", True):
+        if payload.get("verify") is True:
             auto_verify_services(data, path, provider, account_id, model_id)
         return mark_ai_services(data)
 
@@ -5699,6 +5658,7 @@ def _asset_record(path, name, category, source, cfg, evidence="", ai=None,
         "category": category,
         "path": path,
         "real_path": real,
+        "identity": safety.identity(real) if real else None,
         "size": st["size"],
         "total_size": st["size"],
         "exclusive_size": st["size"],
@@ -6220,6 +6180,10 @@ def _cleanup_asset_check(rec):
     if rec.get("ignored"):
         return False, "已标记忽略的资产不参与清理"
     path = rec.get("real_path") or rec.get("path") or ""
+    if not rec.get("identity") or safety.identity(path) != rec["identity"]:
+        return False, "身份缺失或路径已变更，请重新扫描"
+    if rec.get("path") and os.path.abspath(rec["path"]) != path:
+        return False, "不能清理链接路径"
     if not os.path.exists(path):
         return False, "路径已不存在，无需清理"
     blocked, reason = _cleanup_forbidden(path)
@@ -6228,45 +6192,8 @@ def _cleanup_asset_check(rec):
     return True, ""
 
 
-def _trash(path):
-    """macOS：把路径移入废纸篓，不直接删除。返回 (ok, message)。"""
-    if not sys.platform.startswith("darwin"):
-        return False, "当前系统不支持废纸篓清理（仅 macOS）"
-    script = ('tell application "Finder" to delete POSIX file "%s"' %
-              str(path).replace("\\", "\\\\").replace('"', '\\"'))
-    try:
-        code, out, err = run_cmd(["osascript", "-e", script], timeout=30)
-        if code != 0:
-            return False, (err or out or "移入废纸篓失败").strip()[:300]
-        return True, "已移入废纸篓"
-    except Exception as exc:
-        return False, "移入废纸篓失败：%s" % str(exc)[:200]
-
-
-def _untrash(path):
-    """从废纸篓按原文件名还原到原路径；重名时Finder会加后缀，做有限匹配。"""
-    if not sys.platform.startswith("darwin"):
-        return False, "当前系统不支持废纸篓还原（仅 macOS）"
-    trash_dir = os.path.join(HOME, ".Trash")
-    base = os.path.basename(os.path.normpath(path))
-    if not os.path.isdir(trash_dir):
-        return False, "找不到废纸篓"
-    candidates = []
-    for name in os.listdir(trash_dir):
-        if name == base or re.match(r"^%s( \d+)?$" % re.escape(base), name):
-            candidates.append(os.path.join(trash_dir, name))
-    if not candidates:
-        return False, "废纸篓中找不到可还原的项目：%s" % base
-    candidates.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
-    target = candidates[0]
-    if os.path.exists(path):
-        return False, "原路径已存在同名项目，不能自动还原"
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        shutil.move(target, path)
-        return True, "已从废纸篓还原"
-    except Exception as exc:
-        return False, "还原失败：%s" % str(exc)[:200]
+def trash_target(path, operation):
+    return os.path.join(HOME, ".Trash", operation + "-" + os.path.basename(path))
 
 
 def assets_cleanup_log_payload():
@@ -6276,6 +6203,7 @@ def assets_cleanup_log_payload():
             "max_batch": CLEANUP_MAX_BATCH}
 
 
+@safety.serialized(safety.trash_lock)
 def handle_assets_cleanup(payload):
     ids = payload.get("ids") or []
     if isinstance(ids, str):
@@ -6306,9 +6234,13 @@ def handle_assets_cleanup(payload):
             })
             continue
         path = rec.get("real_path") or rec.get("path")
-        moved, msg = _trash(path)
+        operation = "c-" + uuid.uuid4().hex
+        target = trash_target(path, operation)
+        moved, msg = safety.move_exact(path, target, rec.get("identity"))
+        if moved:
+            msg = "已移入废纸篓"
         log["entries"].append({
-            "id": "c-" + uuid.uuid4().hex[:8], "time": time.time(),
+            "id": operation, "trash_path": target, "identity": rec.get("identity"), "time": time.time(),
             "action": "cleanup", "asset_id": asset_id, "name": rec.get("name") or asset_id,
             "path": path, "size": int(rec.get("size") or 0),
             "level": rec.get("reclaim_level") or "", "ok": moved, "message": msg,
@@ -6326,6 +6258,7 @@ def handle_assets_cleanup(payload):
             "message": "已清理 %d 项，跳过 %d 项" % (success, len(results) - success)}
 
 
+@safety.serialized(safety.trash_lock)
 def handle_assets_undo(payload):
     entry_id = str(payload.get("id") or "")
     if not entry_id:
@@ -6340,8 +6273,12 @@ def handle_assets_undo(payload):
     blocked, reason = _cleanup_forbidden(path)
     if blocked:
         return {"ok": False, "message": reason}
-    ok, msg = _untrash(path)
+    target = trash_target(path, entry_id)
+    if not re.fullmatch(r"c-[a-f0-9]{32}", entry_id) or entry.get("trash_path") != target:
+        return {"ok": False, "message": "旧记录无法唯一定位，请手动还原"}
+    ok, msg = safety.move_exact(target, path, entry.get("identity"))
     if ok:
+        msg = "已从废纸篓还原"
         entry["undone"] = True
         entry["undo_time"] = time.time()
         _save_cleanup_log(log)
@@ -7600,7 +7537,7 @@ PROJECTS_PAGE = r"""<!DOCTYPE html>
       <div class="ai-row">
         <select class="sel" id="aiProvider" title="AI 后端"></select>
         <button class="btn" id="aiBtn" type="button">✦ AI 识别</button>
-        <label class="auto-check"><input type="checkbox" id="autoVerify" checked>识别后自动试运行</label>
+        <label class="auto-check"><input type="checkbox" id="autoVerify">识别后自动试运行</label>
         <span class="hint" id="aiStatus">AI 只给建议，试运行确认后再保存</span>
       </div>
       <div class="field"><span>启动命令</span>
@@ -7911,9 +7848,9 @@ function card(p){
 
   let actions;
   if (p.running){
-    actions =
+    actions = (p.managed ?
       '<button class="btn" data-act="stop" data-id="' + p.id + '">停止</button>' +
-      '<button class="btn" data-act="restart" data-id="' + p.id + '">重启</button>' +
+      '<button class="btn" data-act="restart" data-id="' + p.id + '">重启</button>' : "") +
       (baseUrl ? '<button class="btn" data-act="open" data-url="' + baseUrl + '">打开</button>' : "") +
       (baseUrl && p.admin
         ? '<button class="btn" data-act="open" data-url="' + baseUrl + esc(p.admin) + '">后台</button>'
@@ -9147,7 +9084,7 @@ const aiProviderSel = $("#aiProvider");
 aiProviderSel.onchange = () => localStorage.setItem("aihub.aiProvider", aiProviderSel.value);
 loadAiTools();
 const autoVerifyBox = $("#autoVerify");
-autoVerifyBox.checked = localStorage.getItem("aihub.autoVerify") !== "0";
+autoVerifyBox.checked = localStorage.getItem("aihub.autoVerify") === "1";
 autoVerifyBox.onchange = () => localStorage.setItem("aihub.autoVerify", autoVerifyBox.checked ? "1" : "0");
 $("#scanRun").onclick = runScan;
 $("#scanImport").onclick = importSelected;
